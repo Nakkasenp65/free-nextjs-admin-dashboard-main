@@ -2,7 +2,7 @@
 import React, { useMemo } from "react";
 import { ReceiptPreviewProps } from "../../types/Receipt";
 import Image from "next/image";
-import { PaymentMethod, PAYMENT_METHOD_LABELS } from "../(modal)/(payment)/PaymentModal";
+import { PaymentMethod, PAYMENT_METHOD_LABELS } from "../(modal)/(payment)/types";
 import { Customer } from "../../types/Pos";
 
 const VAT_RATE = 0.07; // 7%
@@ -121,7 +121,7 @@ const StandardReceipt = ({
         {showCustomerInfo && (
           <>
             <p>ชื่อลูกค้า: {receiptData.customerName}</p>
-            {options.showCustomerPhone && receiptData.customerPhone && <p>เบอร์โทร: {receiptData.customerPhone}</p>}
+            {options.showCustomerPhone && receiptData.phone && <p>เบอร์โทร: {receiptData.phone}</p>}
           </>
         )}
 
@@ -137,7 +137,20 @@ const StandardReceipt = ({
             )}
             {/* ที่อยู่: แสดงตาม checkbox ในทั้งใบเสร็จและใบกำกับภาษี */}
             {options.showCustomerAddress && receiptData.customerAddress && (
-              <p className="break-words whitespace-pre-wrap">ที่อยู่: {receiptData.customerAddress}</p>
+              <p className="break-words whitespace-pre-wrap">
+                ที่อยู่:{" "}
+                {typeof receiptData.customerAddress === "object"
+                  ? [
+                      receiptData.customerAddress.addressDetails,
+                      receiptData.customerAddress.subdistrict && `ต./แขวง ${receiptData.customerAddress.subdistrict}`,
+                      receiptData.customerAddress.district && `อ./เขต ${receiptData.customerAddress.district}`,
+                      receiptData.customerAddress.province && `จ.${receiptData.customerAddress.province}`,
+                      receiptData.customerAddress.postcode,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  : receiptData.customerAddress}
+              </p>
             )}
             {/* สาขา: แสดงเฉพาะใบกำกับภาษีและประเภทนิติบุคคล */}
             {isTaxInvoice && receiptData.customerType === "company" && options.showCustomerBranch && (
@@ -253,7 +266,7 @@ const StandardReceipt = ({
           </div>
         )}
 
-        <div className="text-center">(ผิดตกยกเว้น)</div>
+        <div className="text-center">{isTaxInvoice ? "(ผิดตกยกเว้น)" : "ขอบคุณที่ใช้บริการ"}</div>
       </section>
 
       {showCustomerPoints && customer && (

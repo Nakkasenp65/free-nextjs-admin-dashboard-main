@@ -1,5 +1,8 @@
+// src/app/(full-width-pages)/(pos)/pos/hooks/usePayment.ts
+
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
+import { PaymentSession } from "../components/(modal)/(payment)/types";
 
 const API_ROUTE = process.env.NEXT_PUBLIC_POS_API_ROUTE;
 
@@ -31,27 +34,13 @@ export interface AddPaymentPayload {
 
 // MARK: - Domain Interfaces (Response Data)
 
-export interface PosPaymentTransaction {
+export interface PaymentTransaction {
   _id: string;
-  method: PaymentMethodType;
+  method: string;
   amount: number;
-  tendered?: number;
-  change?: number;
-  status: "SUCCESS" | "PENDING" | "FAILED";
+  status: string; // e.g., "PENDING", "SUCCESS"
   timestamp: string;
-}
-
-export interface PosPaymentSession {
-  _id: string;
-  summary: {
-    subtotal: number;
-    discount: number;
-    grandTotal: number;
-    totalPaid: number;
-    remaining: number;
-  };
-  transactions: PosPaymentTransaction[];
-  updatedAt: string;
+  [key: string]: unknown;
 }
 
 // MARK: - API Functions
@@ -60,26 +49,34 @@ export interface PosPaymentSession {
  * Fetches the current payment session.
  * Replaced the mock with actual Axios call to ensure sync with server state.
  */
-const fetchPosPayment = async (employeeId?: string): Promise<PosPaymentSession | null> => {
+const fetchPosPayment = async (employeeId?: string): Promise<PaymentSession | null> => {
   if (!API_ROUTE) throw new Error("API route not defined");
-  
+
   // Assuming a standard GET endpoint exists to retrieve the current session
   // You may need to adjust the URL '/get-payment-session' to match your actual backend GET route
-  const { data } = await axios.get<PosPaymentSession>(`${API_ROUTE}/get-payment`, {
-    params: { employeeId }
+  const { data } = await axios.get<PaymentSession>(`${API_ROUTE}/get-payment`, {
+    params: { employeeId },
   });
-  
+
   return data;
 };
 
 /**
  * Adds one or more payments to the database.
  */
-const addPayment = async (payload: AddPaymentPayload): Promise<PosPaymentSession> => {
+const addPayment = async (payload: AddPaymentPayload): Promise<PaymentTransaction> => {
   if (!API_ROUTE) throw new Error("API route not defined");
 
+  const isUpdate = payload.payments.some(p => p.transactionId || p._id);
+  console.log(`[usePayment] ${isUpdate ? "UPDATE-PAYMENT" : "ADD-PAYMENT"} Request:`, {
+    url: `${API_ROUTE}/add-payment`,
+    payload
+  });
+
   // Calls the specific route requested
-  const { data } = await axios.post<PosPaymentSession>(`${API_ROUTE}/add-payment`, payload);
+  const { data } = await axios.post<PaymentTransaction>(`${API_ROUTE}/add-payment`, payload);
+  
+  console.log(`[usePayment] ${isUpdate ? "UPDATE-PAYMENT" : "ADD-PAYMENT"} Response:`, data);
   return data;
 };
 
@@ -117,7 +114,7 @@ export const usePayment = (employeeId?: string) => {
   return {
     // Data
     paymentSession: paymentQuery.data || null,
-    
+
     // Query States
     isLoadingSession: paymentQuery.isLoading,
     isSessionError: paymentQuery.isError,
@@ -126,9 +123,12 @@ export const usePayment = (employeeId?: string) => {
     // Mutation
     addPayment: addPaymentMutation.mutate,
     addPaymentAsync: addPaymentMutation.mutateAsync,
-    
+
     // Mutation States
     isAddingPayment: addPaymentMutation.isPending,
     addPaymentError: addPaymentMutation.error,
+
+    // Error States
+    sessionError: paymentQuery.error,
   };
 };

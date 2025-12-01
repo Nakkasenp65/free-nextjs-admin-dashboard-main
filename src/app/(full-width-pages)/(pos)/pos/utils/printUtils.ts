@@ -46,6 +46,20 @@ export const printReceiptToPDF = async (
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${filename}</title>
         <style>
+          @font-face {
+            font-family: "LINESeedSansTH";
+            src: url("https://cdn.jsdelivr.net/gh/ok1developer/NO1Money/LINESeedSansTH_W_Rg.woff")
+              format("woff");
+            font-weight: 400;
+          }
+
+          @font-face {
+            font-family: "LINESeedSansTH";
+            src: url("https://cdn.jsdelivr.net/gh/ok1developer/NO1Money/LINESeedSansTH_W_Bd.woff")
+              format("woff");
+            font-weight: 700;
+          }
+
           /* === Reset และ Base Styles === */
           * {
             margin: 0;
@@ -55,6 +69,7 @@ export const printReceiptToPDF = async (
 
           /* --- Styles สำหรับหน้าจอ Preview --- */
           body {
+            font-family: "LINESeedSansTH", sans-serif;
             margin: 0;
             padding: 20px;
             background-color: #525659; /* พื้นหลังสีเทาสำหรับ preview */
@@ -75,7 +90,7 @@ export const printReceiptToPDF = async (
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
             
             /* ฟอนต์ที่รองรับภาษาไทย */
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Thonburi', 'Leelawadee UI', 'Noto Sans Thai', Arial, sans-serif;
+            font-family: "LINESeedSansTH", sans-serif;
             font-size: ${pageSizeConfig.fontSize};
             line-height: ${pageSizeConfig.lineHeight};
             color: #000;

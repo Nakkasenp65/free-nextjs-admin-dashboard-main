@@ -1,7 +1,7 @@
 // src/app/(full-width-pages)/(pos)/pos/types/Receipt.ts
 
 import { SelectedItem } from "../page";
-import { Discount, StaffMember } from "./Pos";
+import { Discount, StaffMember, StructuredAddress } from "./Pos";
 
 // TODO: เพิ่มรายละเอียดอื่น ๆ ของร้านค้าได้ตามต้องการ
 export const MOCK_SHOP_INFO = {
@@ -29,10 +29,10 @@ export interface ReceiptData {
   receiptNumber: string;
   taxInvoiceNumber: string;
   customerName: string;
-  customerPhone: string;
+  phone: string; // Renamed from customerPhone
   printDate: string;
   customerTaxId: string;
-  customerAddress: string;
+  customerAddress: string | StructuredAddress;
   customerBranch: string;
   customerType: "individual" | "company";
   bookNumber: string;

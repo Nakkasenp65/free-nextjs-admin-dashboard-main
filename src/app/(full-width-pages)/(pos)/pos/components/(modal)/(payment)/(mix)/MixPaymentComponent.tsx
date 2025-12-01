@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Payment, PaymentMethod, PAYMENT_METHOD_LABELS } from "../PaymentModal";
+import { Payment, PaymentMethod, PAYMENT_METHOD_LABELS } from "../types";
 import { PlannedPayment } from "./MixedPaymentTypes";
 import PlanningView from "./PlanningView";
 import AddingView from "./AddingView";

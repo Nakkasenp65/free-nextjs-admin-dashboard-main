@@ -1,14 +1,15 @@
 "use client";
 import React from "react";
+import { FaHistory } from "react-icons/fa";
 import {
-  FaCashRegister,
   FaTag,
   FaTrashCan,
   FaUser,
-  FaBoxArchive,
   FaLock,
   FaBuilding,
+  FaCashRegister
 } from "react-icons/fa6";
+import { MdPrint } from "react-icons/md";
 // Note: ไม่ต้อง Import Modal หรือ Types ที่ไม่ได้ใช้ในการแสดงผลปุ่มแล้ว
 
 interface SidebarMenuProps {
@@ -55,7 +56,7 @@ export default function SidebarMenu({
         onClick={onOpenHistoryModal}
         className="flex h-20 w-full flex-col items-center justify-center rounded-md hover:bg-gray-700"
       >
-        <FaCashRegister size={24} color="white" />
+        <FaHistory size={24} color="white" />
         <span className="mt-1 text-xs text-white">ประวัติ</span>
       </button>
 
@@ -73,7 +74,7 @@ export default function SidebarMenu({
         onClick={onOpenCashDrawerModal}
         className="flex h-20 w-full flex-col items-center justify-center rounded-md hover:bg-gray-700"
       >
-        <FaBoxArchive size={24} color="white" />
+        <FaCashRegister size={24} color="white" />
         <span className="mt-1 text-xs text-white">ลิ้นชัก</span>
       </button>
 
@@ -82,7 +83,7 @@ export default function SidebarMenu({
         onClick={onOpenSummaryModal}
         className="flex h-20 w-full flex-col items-center justify-center rounded-md hover:bg-gray-700"
       >
-        <FaCashRegister size={24} color="white" />
+        <MdPrint size={24} color="white" />
         <span className="mt-1 text-xs text-white">พิมพ์ใบเสร็จ</span>
       </button>
 

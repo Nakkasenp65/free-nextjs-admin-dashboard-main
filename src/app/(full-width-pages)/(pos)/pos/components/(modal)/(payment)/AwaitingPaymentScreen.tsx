@@ -2,7 +2,7 @@
 import React from "react";
 import Button from "@/components/ui/button/Button";
 import { FaCheckCircle } from "react-icons/fa";
-import { Payment } from "./PaymentModal";
+import { Payment } from "./types";
 
 interface AwaitingPaymentScreenProps {
     totalAmount: number;

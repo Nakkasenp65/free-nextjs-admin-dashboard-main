@@ -4,7 +4,7 @@ import {
   FaQrcode,
   FaCreditCard,
 } from "react-icons/fa";
-import { PaymentMethod } from "../PaymentModal";
+import { PaymentMethod } from "../types";
 
 // Used for local display in Planning View
 export interface PlannedPayment {

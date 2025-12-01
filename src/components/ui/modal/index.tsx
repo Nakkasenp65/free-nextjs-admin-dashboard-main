@@ -62,7 +62,7 @@ export const Modal: React.FC<ModalProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2, ease: "easeInOut" }}
-              className="fixed inset-0 h-full w-full bg-gray-400/50 backdrop-blur-[32px]"
+              className="fixed inset-0 h-full w-full bg-black/50 backdrop-blur-[8px]"
               onClick={onClose}
             />
           )}

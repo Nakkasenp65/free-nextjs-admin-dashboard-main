@@ -11,6 +11,9 @@ interface BrandLogoProps {
 // สร้าง Map เพื่อจับคู่ "ชื่อแบรนด์" (ตัวพิมพ์เล็ก) กับ "ชื่อไฟล์โลโก้" ที่ถูกต้อง
 const brandLogoMap: { [key: string]: string } = {
   apple: "AppleLogo.svg",
+  iphone: "AppleLogo.svg",
+  ipad:  "AppleLogo.svg",
+  applewatch: "AppleLogo.svg",
   google: "GoogleLogo.svg",
   huawei: "HuaweiLogo.svg",
   nokia: "NokiaLogo.svg",

@@ -16,7 +16,6 @@ interface SellingListProps {
 
 export default function SellingList({ selectedProductsMap, onUpdateCart, onUpdateItem, productsMap, onRemoveItem, onRenewItem, isLoading = false }: SellingListProps) {
   const allItems = Array.from(selectedProductsMap.values()).flatMap((group) => group.items);
-  console.log("SellingList allItems:", allItems.length, allItems);
 
   const handlePriceChange = (itemToUpdate: SubItem, newPrice: number) => {
     if (onUpdateItem) {

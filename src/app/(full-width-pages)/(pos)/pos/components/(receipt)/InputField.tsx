@@ -6,8 +6,12 @@ const InputField = ({
   value,
   onChange,
   placeholder = "",
+  type = "text", // ✅ NEW: รับ type prop, default เป็น "text"
   isTextarea = false,
   disabled = false, // ✅ KEY CHANGE: รับ disabled prop เข้ามา, ค่าเริ่มต้นคือ false
+  inputMode,
+  maxLength,
+  className, // ✅ NEW: รับ className สำหรับ custom styling
 }: {
   label: string;
   value: string;
@@ -15,8 +19,12 @@ const InputField = ({
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => void;
   placeholder?: string;
+  type?: string; // ✅ NEW: เพิ่ม type prop (รองรับ text, number, email, etc.)
   isTextarea?: boolean;
   disabled?: boolean; // ✅ KEY CHANGE: เพิ่ม type ของ disabled
+  inputMode?: "text" | "none" | "tel" | "url" | "email" | "numeric" | "decimal" | "search";
+  maxLength?: number;
+  className?: string; // ✅ NEW: เพิ่ม className prop สำหรับ custom styling
 }) => {
   // ✅ KEY CHANGE: สร้าง base classes และ disabled classes เพื่อนำไปใช้
   const baseClasses =
@@ -35,16 +43,19 @@ const InputField = ({
           onChange={onChange}
           rows={3}
           disabled={disabled} // ✅ KEY CHANGE: ส่ง disabled prop ไปยัง textarea
-          className={clsx(baseClasses, { [disabledClasses]: disabled })} // ✅ KEY CHANGE: เพิ่ม class เมื่อ disabled
+          maxLength={maxLength}
+          className={clsx(baseClasses, { [disabledClasses]: disabled }, className)} // ✅ NEW: เพิ่ม className prop
         />
       ) : (
         <input
-          type="text"
+          type={type} // ✅ NEW: ใช้ type prop แทนที่จะใช้ "text" แบบตายตัว
           value={value}
           onChange={onChange}
           placeholder={placeholder}
           disabled={disabled} // ✅ KEY CHANGE: ส่ง disabled prop ไปยัง input
-          className={clsx(baseClasses, { [disabledClasses]: disabled })} // ✅ KEY CHANGE: เพิ่ม class เมื่อ disabled
+          inputMode={inputMode}
+          maxLength={maxLength}
+          className={clsx(baseClasses, { [disabledClasses]: disabled }, className)} // ✅ NEW: เพิ่ม className prop
         />
       )}
     </div>

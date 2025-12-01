@@ -23,13 +23,8 @@ import { usePasswordPrompt } from "../../hooks/usePasswordPrompt";
 import FormInvoice from "../(receipt)/FormInvoice";
 import PasswordPromptModal from "./PasswordPromptModal";
 import PosAddressForm from "./PosAddressForm";
-import {
-  Customer,
-  StaffMember,
-  StructuredAddress,
-  Discount,
-} from "../../types/Pos";
-import { PaymentMethod } from "./(payment)/PaymentModal";
+import { Customer, StaffMember, StructuredAddress, Discount } from "../../types/Pos";
+import { PaymentMethod } from "./(payment)/types";
 
 const PAPER_SIZES_CSS = {
   "80mm": "w-[80mm] text-[11px] leading-normal",
@@ -58,14 +53,19 @@ interface SummaryModalProps {
   discounts: Discount[];
   vatMode: VatCalculationMode;
   setVatMode: (mode: VatCalculationMode) => void;
+  // ADD: Props for VAT Rate
+  vatRate: number;
+  setVatRate: (rate: number) => void;
   withholdingTaxPercent: number;
   setWithholdingTaxPercent: (percent: number) => void;
   withholdingTaxVatMode: "pre-vat" | "post-vat";
   setWithholdingTaxVatMode: (mode: "pre-vat" | "post-vat") => void;
   paymentMethod: PaymentMethod;
-  // ✅ KEY CHANGE: Add props for tax invoice toggle
   isTaxInvoice: boolean;
   setIsTaxInvoice: (value: boolean) => void;
+  isWithholdingTax: boolean;
+  setIsWithholdingTax: (value: boolean) => void;
+  onUpdateCustomer: (customer: Customer) => void;
 }
 
 export default function SummaryModal({
@@ -81,6 +81,8 @@ export default function SummaryModal({
   discounts,
   vatMode,
   setVatMode,
+  vatRate,
+  setVatRate,
   withholdingTaxPercent,
   setWithholdingTaxPercent,
   withholdingTaxVatMode,
@@ -88,6 +90,9 @@ export default function SummaryModal({
   paymentMethod,
   isTaxInvoice,
   setIsTaxInvoice,
+  isWithholdingTax,
+  setIsWithholdingTax,
+  onUpdateCustomer,
 }: SummaryModalProps) {
   const [receiptData, setReceiptData] = useState<ReceiptData>({
     shopName: MOCK_SHOP_INFO.companyName,
@@ -97,28 +102,24 @@ export default function SummaryModal({
     receiptNumber: `IV${new Date().getFullYear().toString().slice(2)}/01-00001`,
     taxInvoiceNumber: "",
     customerName: "ลูกค้าทั่วไป",
-    customerPhone: "",
+    phone: "",
     printDate: new Date().toLocaleDateString("th-TH"),
     customerTaxId: "",
-    customerAddress: "",
+    customerAddress: "" as StructuredAddress | string,
     customerBranch: "สำนักงานใหญ่",
     customerType: "individual",
     bookNumber: "116",
   });
 
-  const [structuredAddress, setStructuredAddress] = useState<StructuredAddress>(
-    {
-      addressDetails: "",
-      subdistrict: "",
-      district: "",
-      province: "",
-      postcode: "",
-    },
-  );
+  const [structuredAddress, setStructuredAddress] = useState<StructuredAddress>({
+    addressDetails: "",
+    subdistrict: "",
+    district: "",
+    province: "",
+    postcode: "",
+  });
 
-  const [selectedIssuerId, setSelectedIssuerId] = useState<string>(
-    currentIssuer.adminId,
-  );
+  const [selectedIssuerId, setSelectedIssuerId] = useState<string>(currentIssuer.adminId);
   const [printOptions, setPrintOptions] = useState<PrintOptions>({
     showDiscounts: true,
     showDiscountNames: true,
@@ -132,19 +133,24 @@ export default function SummaryModal({
     vatMode: "off",
     withholdingTaxVatMode: "pre-vat",
   });
-  const [receiptType, setReceiptType] = useState<
-    "receipt" | "bookstoreInvoice"
-  >("receipt");
+  const [receiptType, setReceiptType] = useState<"receipt" | "bookstoreInvoice">("receipt");
   const [paperSize, setPaperSize] = useState<"80mm" | "58mm" | "A5">("80mm");
 
-  const [isDocNumberEditable, setIsDocNumberEditable] =
-    useState<boolean>(false);
+  const [isDocNumberEditable, setIsDocNumberEditable] = useState<boolean>(false);
+  const [isAddressModalOpen, setIsAddressModalOpen] = useState<boolean>(false);
+  const [tempAddress, setTempAddress] = useState<StructuredAddress>({
+    addressDetails: "",
+    subdistrict: "",
+    district: "",
+    province: "",
+    postcode: "",
+  });
 
   const receiptPreviewRef = useRef<HTMLDivElement>(null);
   const confirmation = useConfirmation();
   const { prompt: promptForPassword, promptProps } = usePasswordPrompt();
 
-  // ✅ KEY CHANGE: Sync internal printOptions with the isTaxInvoice prop from parent
+  // Sync internal printOptions with the isTaxInvoice prop from parent
   useEffect(() => {
     setPrintOptions((p) => ({ ...p, isTaxInvoice }));
   }, [isTaxInvoice]);
@@ -156,11 +162,7 @@ export default function SummaryModal({
         setWithholdingTaxPercent(3);
       }
     }
-  }, [
-    receiptData.customerType,
-    withholdingTaxPercent,
-    setWithholdingTaxPercent,
-  ]);
+  }, [receiptData.customerType, withholdingTaxPercent, setWithholdingTaxPercent]);
 
   useEffect(() => {
     setPrintOptions((prev) => ({ ...prev, vatMode }));
@@ -170,9 +172,9 @@ export default function SummaryModal({
     setPrintOptions((prev) => ({
       ...prev,
       withholdingTaxVatMode: withholdingTaxVatMode,
-      applyWithholdingTax: withholdingTaxPercent > 0,
+      applyWithholdingTax: isWithholdingTax,
     }));
-  }, [withholdingTaxVatMode, withholdingTaxPercent]);
+  }, [withholdingTaxVatMode, isWithholdingTax]);
 
   useEffect(() => {
     if (isOpen) {
@@ -191,29 +193,33 @@ export default function SummaryModal({
         shopAddress: MOCK_SHOP_INFO.address,
         shopTaxId: MOCK_SHOP_INFO.taxId,
         shopBranch: MOCK_SHOP_INFO.branch,
-        receiptNumber: `IV${new Date().getFullYear().toString().slice(2)}/${(
-          new Date().getMonth() + 1
-        )
+        receiptNumber: `IV${new Date().getFullYear().toString().slice(2)}/${(new Date().getMonth() + 1)
           .toString()
           .padStart(2, "0")}-${randomReceiptNum}`,
         taxInvoiceNumber: newTaxInvoiceNumber,
         customerName: customer?.name || "ลูกค้าทั่วไป",
-        customerPhone: customer?.phone || "",
+        phone: customer?.phone || "",
         printDate: new Date().toLocaleDateString("th-TH"),
-        customerTaxId: customer?.citizenId || "",
-        customerAddress: customer?.address || "",
+        customerTaxId: customer?.id_number || "",
+        customerAddress: customer?.customerAddress || customer?.address || "",
         customerBranch: customer?.branch || "สำนักงานใหญ่",
         customerType: customer?.customerType || "individual",
         bookNumber: "116",
       });
 
-      setStructuredAddress({
-        addressDetails: customer?.address || "",
-        subdistrict: "",
-        district: "",
-        province: "",
-        postcode: "",
-      });
+      if (customer?.customerAddress && typeof customer.customerAddress !== "string") {
+        setStructuredAddress(customer.customerAddress);
+      } else if (customer?.address && typeof customer.address !== "string") {
+        setStructuredAddress(customer.address);
+      } else {
+        setStructuredAddress({
+          addressDetails: (customer?.address as string) || "",
+          subdistrict: "",
+          district: "",
+          province: "",
+          postcode: "",
+        });
+      }
 
       setSelectedIssuerId(currentIssuer.adminId);
       setPrintOptions((prev) => ({
@@ -229,40 +235,107 @@ export default function SummaryModal({
       setPaperSize("80mm");
       setIsDocNumberEditable(false);
     }
-  }, [isOpen, customer, currentIssuer, isTaxInvoice]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]); // Only run on open to avoid loops with customer updates
 
-  const handleDataChange = (field: keyof ReceiptData, value: string) => {
+  // Sync receiptData with customer prop when it changes
+  useEffect(() => {
+    if (customer) {
+      setReceiptData((prev) => ({
+        ...prev,
+        customerName: customer.name || "ลูกค้าทั่วไป",
+        phone: customer.phone || "",
+        customerTaxId: customer.id_number || "",
+        customerAddress: customer.customerAddress || customer.address || "",
+        customerBranch: customer.branch || "สำนักงานใหญ่",
+        customerType: customer.customerType || "individual",
+      }));
+
+      if (customer.customerAddress && typeof customer.customerAddress !== "string") {
+        setStructuredAddress(customer.customerAddress);
+      } else if (customer.address && typeof customer.address !== "string") {
+        setStructuredAddress(customer.address);
+      } else {
+        setStructuredAddress({
+          addressDetails: (customer.address as string) || "",
+          subdistrict: "",
+          district: "",
+          province: "",
+          postcode: "",
+        });
+      }
+    }
+  }, [customer]);
+
+  const handleDataChange = (field: keyof ReceiptData, value: string | StructuredAddress) => {
+    // Calculate new data based on current state
+    // Note: We use the functional update for setReceiptData to ensure we don't lose other concurrent updates,
+    // but for the side effect (onUpdateCustomer), we need the calculated new value.
+    // Since this is triggered by user input, receiptData in closure should be fresh enough.
+
     setReceiptData((prev) => ({ ...prev, [field]: value }));
+
+    // Sync with global customer state if relevant fields change
+    if (["customerName", "phone", "customerAddress", "customerTaxId", "customerType"].includes(field)) {
+      // We construct the updated customer based on the *new* value for the changed field
+      // and the *current* receiptData for other fields.
+      // NOTE: There is a small risk if multiple fields update simultaneously, but for manual input it's fine.
+
+      const updatedCustomer: Customer = {
+        ...(customer || {
+          _id: `TEMP_${Date.now()}`,
+          tier: "Bronze",
+          memberId: "",
+          name: "",
+          phone: "",
+          customerPoint: 0,
+          id_number: "",
+          address: "",
+          profile_picture: "",
+          age: 0,
+        }),
+        name: field === "customerName" ? (value as string) : receiptData.customerName,
+        phone: field === "phone" ? (value as string) : receiptData.phone,
+        address:
+          field === "customerAddress"
+            ? typeof value === "string"
+              ? value
+              : formatAddress(value as StructuredAddress)
+            : typeof receiptData.customerAddress === "string"
+              ? receiptData.customerAddress
+              : formatAddress(receiptData.customerAddress as StructuredAddress),
+        customerAddress:
+          field === "customerAddress" ? (value as StructuredAddress | string) : receiptData.customerAddress,
+        id_number: field === "customerTaxId" ? (value as string) : receiptData.customerTaxId,
+        customerType: (field === "customerType" ? (value as string) : receiptData.customerType) as
+          | "individual"
+          | "company",
+        // Preserve other fields
+        isMember: customer?.isMember || false,
+      };
+      onUpdateCustomer(updatedCustomer);
+    }
+  };
+
+  // Helper to format address for display string
+  const formatAddress = (addr: StructuredAddress): string => {
+    return [
+      addr.addressDetails,
+      addr.subdistrict && `ต./แขวง ${addr.subdistrict}`,
+      addr.district && `อ./เขต ${addr.district}`,
+      addr.province && `จ.${addr.province}`,
+      addr.postcode,
+    ]
+      .filter(Boolean)
+      .join(" ");
   };
 
   useEffect(() => {
-    const { addressDetails, subdistrict, district, province, postcode } =
-      structuredAddress;
-
-    const addressParts = [
-      addressDetails,
-      subdistrict ? `ต./แขวง ${subdistrict}` : "",
-      district ? `อ./เขต ${district}` : "",
-      province ? `จ.${province}` : "",
-      postcode,
-    ];
-
-    const fullAddress = addressParts.filter(Boolean).join(" ");
-    if (fullAddress !== receiptData.customerAddress) {
-      handleDataChange("customerAddress", fullAddress);
-    }
+    // When structuredAddress changes (from PosAddressForm), update receiptData.customerAddress
+    // We pass the OBJECT directly now.
+    handleDataChange("customerAddress", structuredAddress);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [structuredAddress]);
-
-  const handleAddressPartChange = (
-    field: keyof StructuredAddress,
-    value: string,
-  ) => {
-    setStructuredAddress((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
 
   const handleUnlockDocNumbers = async () => {
     if (isDocNumberEditable) return;
@@ -307,10 +380,7 @@ export default function SummaryModal({
     }
 
     try {
-      const filename = `receipt-${receiptData.receiptNumber.replace(
-        /\//g,
-        "-",
-      )}.pdf`;
+      const filename = `receipt-${receiptData.receiptNumber.replace(/\//g, "-")}.pdf`;
       await printReceiptToPDF(receiptPreviewRef.current, filename, {
         pageSize: paperSize,
       });
@@ -318,8 +388,7 @@ export default function SummaryModal({
       console.error("Error printing receipt:", error);
       confirmation.showConfirmation({
         title: "เกิดข้อผิดพลาด",
-        message: `เกิดข้อผิดพลาดในการพิมพ์: ${error instanceof Error ? error.message : "Unknown error"
-          }`,
+        message: `เกิดข้อผิดพลาดในการพิมพ์: ${error instanceof Error ? error.message : "Unknown error"}`,
         type: "error",
         confirmText: "ตกลง",
         showCancel: false,
@@ -327,10 +396,9 @@ export default function SummaryModal({
     }
   };
 
-  const selectedIssuer =
-    billIssuers.find((s) => s.adminId === selectedIssuerId) || currentIssuer;
+  const selectedIssuer = billIssuers.find((s) => s.adminId === selectedIssuerId) || currentIssuer;
 
-  const receiptProps: ReceiptPreviewProps & { customer: Customer | null } = {
+  const receiptProps: ReceiptPreviewProps & { customer: Customer | null; vatRate?: number } = {
     receiptData,
     items,
     subtotal,
@@ -340,6 +408,7 @@ export default function SummaryModal({
     withholdingTaxPercent: withholdingTaxPercent,
     discounts: discounts,
     customer: customer,
+    vatRate: vatRate, // Pass VAT Rate to Receipt Components
   };
 
   return (
@@ -388,22 +457,13 @@ export default function SummaryModal({
                         ขนาดกระดาษ
                       </label>
                       <div className="flex gap-2">
-                        <SegmentedControlButton
-                          isActive={paperSize === "80mm"}
-                          onClick={() => setPaperSize("80mm")}
-                        >
+                        <SegmentedControlButton isActive={paperSize === "80mm"} onClick={() => setPaperSize("80mm")}>
                           80mm
                         </SegmentedControlButton>
-                        <SegmentedControlButton
-                          isActive={paperSize === "58mm"}
-                          onClick={() => setPaperSize("58mm")}
-                        >
+                        <SegmentedControlButton isActive={paperSize === "58mm"} onClick={() => setPaperSize("58mm")}>
                           58mm
                         </SegmentedControlButton>
-                        <SegmentedControlButton
-                          isActive={paperSize === "A5"}
-                          onClick={() => setPaperSize("A5")}
-                        >
+                        <SegmentedControlButton isActive={paperSize === "A5"} onClick={() => setPaperSize("A5")}>
                           A5
                         </SegmentedControlButton>
                       </div>
@@ -434,17 +494,13 @@ export default function SummaryModal({
                   <div className="flex gap-2">
                     <SegmentedControlButton
                       isActive={receiptData.customerType === "individual"}
-                      onClick={() =>
-                        handleDataChange("customerType", "individual")
-                      }
+                      onClick={() => handleDataChange("customerType", "individual")}
                     >
                       บุคคลธรรมดา
                     </SegmentedControlButton>
                     <SegmentedControlButton
                       isActive={receiptData.customerType === "company"}
-                      onClick={() =>
-                        handleDataChange("customerType", "company")
-                      }
+                      onClick={() => handleDataChange("customerType", "company")}
                     >
                       นิติบุคคล
                     </SegmentedControlButton>
@@ -453,15 +509,12 @@ export default function SummaryModal({
                 <InputField
                   label="ชื่อ / บริษัท"
                   value={receiptData.customerName}
-                  onChange={(e) =>
-                    handleDataChange("customerName", e.target.value)
-                  }
+                  onChange={(e) => handleDataChange("customerName", e.target.value)}
                 />
-                {/* ✅ เบอร์โทรศัพท์ พร้อม checkbox (แสดงเมื่อกรอกชื่อแล้ว) */}
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <label
-                      htmlFor="customerPhone"
+                      htmlFor="phone"
                       className="block text-xs font-semibold tracking-wide text-gray-600 uppercase dark:text-gray-400"
                     >
                       เบอร์โทรศัพท์
@@ -479,21 +532,18 @@ export default function SummaryModal({
                           }
                           className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                         />
-                        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                          พิมพ์
-                        </span>
+                        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">พิมพ์</span>
                       </label>
                     )}
                   </div>
                   <InputField
                     label=""
-                    value={receiptData.customerPhone}
-                    onChange={(e) =>
-                      handleDataChange("customerPhone", e.target.value)
-                    }
+                    value={receiptData.phone}
+                    inputMode="numeric"
+                    maxLength={10}
+                    onChange={(e) => handleDataChange("phone", e.target.value.replace(/[^0-9]/g, ""))}
                   />
                 </div>
-                {/* ✅ รหัสประจำตัวประชาชน พร้อม checkbox (แสดงเมื่อกรอกชื่อแล้ว) */}
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <label
@@ -517,18 +567,16 @@ export default function SummaryModal({
                           }
                           className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                         />
-                        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                          พิมพ์
-                        </span>
+                        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">พิมพ์</span>
                       </label>
                     )}
                   </div>
                   <InputField
                     label=""
                     value={receiptData.customerTaxId}
-                    onChange={(e) =>
-                      handleDataChange("customerTaxId", e.target.value)
-                    }
+                    inputMode="numeric"
+                    maxLength={13}
+                    onChange={(e) => handleDataChange("customerTaxId", e.target.value.replace(/[^0-9]/g, ""))}
                   />
                 </div>
                 <div>
@@ -551,24 +599,31 @@ export default function SummaryModal({
                         }
                         className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                       />
-                      <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                        พิมพ์
-                      </span>
+                      <span className="text-xs font-medium text-gray-600 dark:text-gray-400">พิมพ์</span>
                     </label>
                   </div>
-                  <PosAddressForm
-                    addressData={structuredAddress}
-                    onAddressChange={handleAddressPartChange}
-                    variants="compact"
-                  />
+                  <div className="flex flex-col gap-2">
+                    <div className="min-h-[80px] w-full rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                      {formatAddress(structuredAddress) || "-"}
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setTempAddress(structuredAddress);
+                        setIsAddressModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-center gap-2 text-sm"
+                    >
+                      <FaPen size={12} />
+                      แก้ไขที่อยู่
+                    </Button>
+                  </div>
                 </div>
                 {receiptData.customerType === "company" && (
                   <InputField
                     label="สาขา"
                     value={receiptData.customerBranch}
-                    onChange={(e) =>
-                      handleDataChange("customerBranch", e.target.value)
-                    }
+                    onChange={(e) => handleDataChange("customerBranch", e.target.value)}
                   />
                 )}
               </div>
@@ -589,37 +644,28 @@ export default function SummaryModal({
                     )}
                     aria-label="แก้ไขเลขที่เอกสาร"
                   >
-                    {isDocNumberEditable ? (
-                      <FaUnlock size={14} />
-                    ) : (
-                      <FaPen size={14} />
-                    )}
+                    {isDocNumberEditable ? <FaUnlock size={14} /> : <FaPen size={14} />}
                   </Button>
                 </div>
 
                 <InputField
                   label="เลขที่เอกสาร"
                   value={receiptData.receiptNumber}
-                  onChange={(e) =>
-                    handleDataChange("receiptNumber", e.target.value)
-                  }
+                  onChange={(e) => handleDataChange("receiptNumber", e.target.value)}
                   disabled={!isDocNumberEditable}
                 />
 
                 <AnimatePresence>
-                  {printOptions.isTaxInvoice &&
-                    printOptions.showTaxInvoiceNumber && (
-                      <motion.div {...motionContainerProps}>
-                        <InputField
-                          label="เลขที่ใบกำกับภาษี"
-                          value={receiptData.taxInvoiceNumber}
-                          onChange={(e) =>
-                            handleDataChange("taxInvoiceNumber", e.target.value)
-                          }
-                          disabled={!isDocNumberEditable}
-                        />
-                      </motion.div>
-                    )}
+                  {printOptions.isTaxInvoice && printOptions.showTaxInvoiceNumber && (
+                    <motion.div {...motionContainerProps}>
+                      <InputField
+                        label="เลขที่ใบกำกับภาษี"
+                        value={receiptData.taxInvoiceNumber}
+                        onChange={(e) => handleDataChange("taxInvoiceNumber", e.target.value)}
+                        disabled={!isDocNumberEditable}
+                      />
+                    </motion.div>
+                  )}
                 </AnimatePresence>
                 <AnimatePresence>
                   {receiptType === "bookstoreInvoice" && (
@@ -627,9 +673,7 @@ export default function SummaryModal({
                       <InputField
                         label="เล่มที่"
                         value={receiptData.bookNumber}
-                        onChange={(e) =>
-                          handleDataChange("bookNumber", e.target.value)
-                        }
+                        onChange={(e) => handleDataChange("bookNumber", e.target.value)}
                       />
                     </motion.div>
                   )}
@@ -640,9 +684,7 @@ export default function SummaryModal({
                   </label>
                   <select
                     value={selectedIssuerId}
-                    onChange={(e) =>
-                      setSelectedIssuerId(e.target.value)
-                    }
+                    onChange={(e) => setSelectedIssuerId(e.target.value)}
                     className="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
                   >
                     {billIssuers.map((staff) => (
@@ -660,20 +702,20 @@ export default function SummaryModal({
                 </h4>
                 {receiptType === "receipt" && (
                   <label className="flex cursor-pointer items-center justify-between rounded-lg border border-transparent p-2.5 hover:bg-gray-100 dark:hover:bg-gray-700/50">
-                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      พิมพ์เป็นใบกำกับภาษี
-                    </span>
+                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300">พิมพ์เป็นใบกำกับภาษี</span>
                     <input
                       type="checkbox"
                       checked={printOptions.isTaxInvoice}
                       onChange={(e) => {
                         const checked = e.target.checked;
-                        // ✅ KEY CHANGE: Update both internal and parent state
                         setPrintOptions((p) => ({
                           ...p,
                           isTaxInvoice: checked,
                         }));
                         setIsTaxInvoice(checked);
+                        if (!checked) {
+                          setVatMode("off");
+                        }
                       }}
                       className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                     />
@@ -701,9 +743,23 @@ export default function SummaryModal({
                       </label>
 
                       <div className="space-y-2.5 rounded-lg border border-blue-200/50 bg-blue-50/30 p-3 dark:border-blue-900/30 dark:bg-blue-950/20">
-                        <label className="mb-3 block text-xs font-bold tracking-wide text-blue-700 uppercase dark:text-blue-300">
-                          ภาษีมูลค่าเพิ่ม (VAT 7%)
-                        </label>
+                        <div className="mb-3 flex items-center justify-between">
+                          <label className="text-xs font-bold tracking-wide text-blue-700 uppercase dark:text-blue-300">
+                            ภาษีมูลค่าเพิ่ม (VAT)
+                          </label>
+                          {/* ADD: Input สำหรับแก้ไข VAT Rate */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-blue-600 dark:text-blue-400">อัตรา (%)</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              value={vatRate}
+                              onChange={(e) => setVatRate(Number(e.target.value))}
+                              className="w-14 rounded border border-blue-200 bg-white px-1.5 py-0.5 text-right text-xs font-semibold text-blue-800 focus:border-blue-500 focus:outline-none dark:border-blue-800 dark:bg-gray-800 dark:text-blue-200"
+                            />
+                          </div>
+                        </div>
                         <div className="flex gap-1.5">
                           <SegmentedControlButton
                             isActive={printOptions.vatMode === "off"}
@@ -747,13 +803,9 @@ export default function SummaryModal({
 
                       <div className="space-y-2.5 rounded-lg border border-amber-200/50 bg-amber-50/30 p-3 dark:border-amber-900/30 dark:bg-amber-950/20">
                         <label
-                          className={clsx(
-                            "flex cursor-pointer items-center justify-between",
-                            {
-                              "cursor-not-allowed opacity-60":
-                                receiptData.customerType === "company",
-                            },
-                          )}
+                          className={clsx("flex cursor-pointer items-center justify-between", {
+                            "cursor-not-allowed opacity-60": receiptData.customerType === "company",
+                          })}
                         >
                           <span className="text-sm font-bold tracking-wide text-amber-700 uppercase dark:text-amber-300">
                             ภาษีหัก ณ ที่จ่าย
@@ -768,8 +820,9 @@ export default function SummaryModal({
                                 ...p,
                                 applyWithholdingTax: isChecked,
                               }));
+                              setIsWithholdingTax(isChecked);
                               if (!isChecked) {
-                                setWithholdingTaxPercent(0);
+                                // Optional: Reset percent if needed, or keep it
                               } else if (withholdingTaxPercent === 0) {
                                 setWithholdingTaxPercent(3);
                               }
@@ -779,22 +832,16 @@ export default function SummaryModal({
                         </label>
                         <AnimatePresence>
                           {printOptions.applyWithholdingTax && (
-                            <motion.div
-                              {...motionContainerProps}
-                              className="space-y-2 pt-2"
-                            >
+                            <motion.div {...motionContainerProps} className="space-y-2 pt-2">
                               <div>
                                 <label className="mb-1 block text-xs font-medium text-amber-700 dark:text-amber-300">
                                   เปอร์เซ็นต์ (%)
                                 </label>
                                 <input
                                   type="number"
+                                  inputMode="decimal"
                                   value={withholdingTaxPercent}
-                                  onChange={(e) =>
-                                    setWithholdingTaxPercent(
-                                      Number(e.target.value),
-                                    )
-                                  }
+                                  onChange={(e) => setWithholdingTaxPercent(Number(e.target.value))}
                                   min="0"
                                   max="100"
                                   step="0.5"
@@ -807,10 +854,7 @@ export default function SummaryModal({
                                 </label>
                                 <div className="flex gap-1.5">
                                   <SegmentedControlButton
-                                    isActive={
-                                      printOptions.withholdingTaxVatMode ===
-                                      "pre-vat"
-                                    }
+                                    isActive={printOptions.withholdingTaxVatMode === "pre-vat"}
                                     onClick={() => {
                                       setPrintOptions((p) => ({
                                         ...p,
@@ -822,10 +866,7 @@ export default function SummaryModal({
                                     ก่อน VAT
                                   </SegmentedControlButton>
                                   <SegmentedControlButton
-                                    isActive={
-                                      printOptions.withholdingTaxVatMode ===
-                                      "post-vat"
-                                    }
+                                    isActive={printOptions.withholdingTaxVatMode === "post-vat"}
                                     onClick={() => {
                                       setPrintOptions((p) => ({
                                         ...p,
@@ -847,9 +888,7 @@ export default function SummaryModal({
                 </AnimatePresence>
 
                 <label className="flex cursor-pointer items-center justify-between rounded-lg border border-transparent p-2.5 hover:bg-gray-100 dark:hover:bg-gray-700/50">
-                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    แสดงส่วนลดท้ายบิล
-                  </span>
+                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">แสดงส่วนลดท้ายบิล</span>
                   <input
                     type="checkbox"
                     checked={printOptions.showDiscounts}
@@ -908,34 +947,17 @@ export default function SummaryModal({
             <div className="flex min-h-full items-start justify-center pt-4">
               <div
                 ref={receiptPreviewRef}
-                className={`font-lineseed bg-white text-black shadow-2xl ${PAPER_SIZES_CSS[paperSize]
-                  }`}
+                className={`font-lineseed bg-white text-black shadow-2xl ${PAPER_SIZES_CSS[paperSize]}`}
                 style={{
-                  padding:
-                    paperSize === "58mm"
-                      ? "2mm"
-                      : paperSize === "80mm"
-                        ? "3mm"
-                        : "8mm",
+                  padding: paperSize === "58mm" ? "2mm" : paperSize === "80mm" ? "3mm" : "8mm",
                 }}
               >
                 {(() => {
                   switch (receiptType) {
                     case "receipt":
-                      return (
-                        <StandardReceipt
-                          {...receiptProps}
-                          paperSize={paperSize}
-                          paymentMethod={paymentMethod}
-                        />
-                      );
+                      return <StandardReceipt {...receiptProps} paperSize={paperSize} paymentMethod={paymentMethod} />;
                     case "bookstoreInvoice":
-                      return (
-                        <FormInvoice
-                          {...receiptProps}
-                          paymentMethod={paymentMethod}
-                        />
-                      );
+                      return <FormInvoice {...receiptProps} paymentMethod={paymentMethod} />;
                     default:
                       return null;
                   }
@@ -959,6 +981,35 @@ export default function SummaryModal({
       />
 
       <PasswordPromptModal {...promptProps} />
+
+      {/* Address Edit Modal */}
+      <Modal isOpen={isAddressModalOpen} onClose={() => setIsAddressModalOpen(false)} className="max-w-2xl">
+        <div className="p-6">
+          <h3 className="mb-4 text-lg font-bold text-gray-900 dark:text-white">แก้ไขที่อยู่</h3>
+          <PosAddressForm
+            addressData={tempAddress}
+            onAddressChange={(field, value) =>
+              setTempAddress((prev) => ({
+                ...prev,
+                [field]: value,
+              }))
+            }
+          />
+          <div className="mt-6 flex justify-end gap-3">
+            <Button variant="outline" onClick={() => setIsAddressModalOpen(false)}>
+              ยกเลิก
+            </Button>
+            <Button
+              onClick={() => {
+                setStructuredAddress(tempAddress);
+                setIsAddressModalOpen(false);
+              }}
+            >
+              บันทึก
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </>
   );
 }

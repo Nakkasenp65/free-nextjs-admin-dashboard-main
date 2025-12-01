@@ -2,7 +2,7 @@
 import React, { useMemo } from "react";
 import { MOCK_SHOP_INFO, ReceiptPreviewProps } from "../../types/Receipt";
 // ✅ KEY CHANGE: Import PaymentMethod and its labels
-import { PaymentMethod, PAYMENT_METHOD_LABELS } from "../(modal)/(payment)/PaymentModal";
+import { PaymentMethod, PAYMENT_METHOD_LABELS } from "../(modal)/(payment)/types";
 
 const VAT_RATE = 0.07; // 7%
 
@@ -167,7 +167,17 @@ const FormInvoice = (
         </p>
         <p className="break-words whitespace-pre-wrap">
           <span className="font-semibold">ที่อยู่:</span>{" "}
-          {receiptData.customerAddress || "-"}
+          {typeof receiptData.customerAddress === "object"
+            ? [
+                receiptData.customerAddress.addressDetails,
+                receiptData.customerAddress.subdistrict && `ต./แขวง ${receiptData.customerAddress.subdistrict}`,
+                receiptData.customerAddress.district && `อ./เขต ${receiptData.customerAddress.district}`,
+                receiptData.customerAddress.province && `จ.${receiptData.customerAddress.province}`,
+                receiptData.customerAddress.postcode,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : receiptData.customerAddress || "-"}
         </p>
         {receiptData.customerType === "company" &&
           options.showCustomerBranch && (

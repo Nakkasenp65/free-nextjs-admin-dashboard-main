@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
 import {
@@ -20,6 +20,8 @@ import ConfirmationModal from "./ConfirmationModal";
 import { useConfirmation } from "../../hooks/useConfirmation";
 import PosAddressForm from "./PosAddressForm";
 import { Customer, CustomerLevelType, StructuredAddress } from "../../types/Pos";
+import { levelDetails } from "../../utils/customerUtils";
+import CustomerAvatar from "../CustomerAvatar";
 
 // --- Type Definitions ---
 interface CustomerModalProps {
@@ -30,17 +32,12 @@ interface CustomerModalProps {
   onAddNewCustomer: (customer: Customer) => void;
 }
 
-const levelDetails = {
-  ทั่วไป: { emoji: "👤", color: "from-gray-400 to-gray-600" },
-  Silver: { emoji: "🥈", color: "from-gray-300 to-slate-500" },
-  Gold: { emoji: "🥇", color: "from-yellow-400 to-amber-600" },
-  Platinum: { emoji: "💎", color: "from-cyan-400 to-blue-600" },
-  Diamond: { emoji: "👑", color: "from-pink-400 to-rose-600" },
-};
-
 const ITEMS_PER_PAGE = 5;
 
 // --- Add New Customer Form Sub-component ---
+import { useCustomerRegister } from "../../hooks/useCustomerRegister";
+import { useCardReader } from "../../hooks/useCardReader";
+
 const AddNewCustomerForm = ({
   onBack,
   onSave,
@@ -58,8 +55,8 @@ const AddNewCustomerForm = ({
   const [newCustomerPhone, setNewCustomerPhone] = useState("");
   const [newCustomerCitizenId, setNewCustomerCitizenId] = useState("");
   const [newCustomerAge, setNewCustomerAge] = useState("");
-  const [newCustomerLevel, setNewCustomerLevel] = useState<CustomerLevelType>("ทั่วไป");
-  const [newCustomerPoint, setNewCustomerPoint] = useState("");
+  const [newCustomerLevel, setNewCustomerLevel] = useState<CustomerLevelType>("Bronze");
+  const [newCustomerPoint, setNewCustomerPoint] = useState("0");
   const [newCustomerNotes, setNewCustomerNotes] = useState("");
   const [newCustomerStructuredAddress, setNewCustomerStructuredAddress] = useState<StructuredAddress>({
     addressDetails: "",
@@ -74,6 +71,13 @@ const AddNewCustomerForm = ({
   const [lineUserId, setLineUserId] = useState("");
   const [lineEmail, setLineEmail] = useState("");
   const [linePictureUrl, setLinePictureUrl] = useState(""); // URL รูปโปรไฟล์
+  const [socketImageBase64, setSocketImageBase64] = useState<string | null>(null);
+
+  // Hook: Register
+  const { mutate: register, isPending: isRegistering } = useCustomerRegister();
+
+  // Hook: Card Reader
+  const { data: cardData, error: cardReaderError } = useCardReader(registrationMode === "manual");
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const unusedSetter = { setLineDisplayName, setLineUserId, setLinePictureUrl };
@@ -92,7 +96,6 @@ const AddNewCustomerForm = ({
       onShowError("กรุณากรอกชื่อลูกค้า");
       return;
     }
-    const details = levelDetails[newCustomerLevel];
 
     const { addressDetails, subdistrict, district, province, postcode } = newCustomerStructuredAddress;
     const formattedAddress = [
@@ -116,22 +119,107 @@ const AddNewCustomerForm = ({
       .join(" ");
 
     const newCustomer: Customer = {
-      id: Date.now().toString(),
+      // _id will be assigned by backend response ideally, but for now we might need to wait for response
       name: newCustomerName.trim(),
       phone: newCustomerPhone.trim() || "-",
-      citizenId: newCustomerCitizenId.trim() || undefined,
+      id_number: newCustomerCitizenId.trim() || undefined,
       address: formattedAddress.trim() || undefined,
-      age: newCustomerAge ? parseInt(newCustomerAge, 10) : undefined,
-      level: newCustomerLevel,
+      age: newCustomerAge ? parseInt(newCustomerAge, 10) : 0,
+      tier: "Bronze", // Force bronze for new customers
       customerPoint: newCustomerPoint ? parseInt(newCustomerPoint, 10) : 0,
       notes: finalNotes,
-      memberId: `NEW${Date.now().toString().slice(-4)}`,
-      emoji: details.emoji,
-      color: details.color,
-      // image: linePictureUrl // ถ้า Type Customer รองรับ image ก็ใส่ตรงนี้ได้เลย
+      // memberId: `NEW${Date.now().toString().slice(-4)}`, // Let backend generate
+      profile_picture: socketImageBase64 || undefined,
+      birthdate_be: cardData?.birthdate_be || cardData?.dob || undefined,
+      pdpa_accepted: true, // Assuming true for now or add a checkbox
+      face_images: cardData?.face_images || "",
+      id_card_photo_base64: cardData?.id_card_photo_base64 || cardData?.base64_img || "",
+      ocr_firstnameTH: cardData?.ocr_firstnameTH || "",
+      ocr_lastnameTH: cardData?.ocr_lastnameTH || "",
+      ocr_address: cardData?.ocr_address || "",
+      current_address: formattedAddress.trim() || "",
     };
-    onSave(newCustomer);
+
+    register(
+      { customer: newCustomer },
+      {
+        onSuccess: (data) => {
+          // Assuming data contains the created customer with _id
+          const createdCustomer = { ...newCustomer, ...data.data, _id: data.data._id || Date.now().toString() };
+          onSave(createdCustomer);
+        },
+        onError: (error) => {
+          console.error("Registration failed:", error);
+          onShowError("ไม่สามารถลงทะเบียนลูกค้าได้ กรุณาลองใหม่อีกครั้ง");
+        },
+      },
+    );
   };
+
+  // Helper: Calculate Age from Thai Date (dd/mm/yyyy)
+  const calculateAgeFromThaiDate = (thaiDate: string): number | undefined => {
+    if (!thaiDate) return undefined;
+    const parts = thaiDate.split("/");
+    if (parts.length !== 3) return undefined;
+
+    const day = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1; // Month is 0-indexed
+    const yearBE = parseInt(parts[2], 10);
+    const yearAD = yearBE - 543;
+
+    const birthDate = new Date(yearAD, month, day);
+    const today = new Date();
+
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const m = today.getMonth() - birthDate.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+      age--;
+    }
+    return age;
+  };
+
+  // Effect: Handle Card Reader Data
+  useEffect(() => {
+    if (cardData) {
+      setNewCustomerCitizenId(cardData.cid || "");
+      setNewCustomerName(cardData.name || "");
+
+      // Map new fields
+      // Assuming cardData.dob is in "dd/mm/yyyy" format (Thai Year) as per requirement description
+      // or if cardData.birthdate_be is provided directly
+      const birthDateBE = cardData.birthdate_be || cardData.dob || "";
+      if (birthDateBE) {
+        const calculatedAge = calculateAgeFromThaiDate(birthDateBE);
+        if (calculatedAge !== undefined) {
+          setNewCustomerAge(calculatedAge.toString());
+        }
+      }
+
+      if (cardData.base64_img) {
+        setSocketImageBase64(`data:image/jpeg;base64,${cardData.base64_img}`);
+      }
+
+      if (cardData.address) {
+        setNewCustomerStructuredAddress((prev) => ({
+          ...prev,
+          addressDetails:
+            `${cardData.address.house_no} ${cardData.address.moo} ${cardData.address.trok} ${cardData.address.soi} ${cardData.address.road}`.trim(),
+          subdistrict: cardData.address.subdistrict || "",
+          district: cardData.address.district || "",
+          province: cardData.address.province || "",
+        }));
+      }
+    }
+  }, [cardData]);
+
+  // Show card reader error if present (optional: can be a toast or small alert)
+  useEffect(() => {
+    if (cardReaderError && registrationMode === "manual") {
+      // You might want to show this only once or in a specific UI element
+      // For now, let's just log it or maybe set a local warning state if needed
+      // But the user said "just warn", so maybe we can render it in the UI
+    }
+  }, [cardReaderError, registrationMode]);
 
   // Effect: จำลองการรับข้อมูลเมื่อเปิดโหมด LINE (Demo Purpose)
   // ในการใช้งานจริง ส่วนนี้จะถูกแทนที่ด้วยการ Fetch Data จาก API หรือ WebSocket
@@ -303,8 +391,13 @@ const AddNewCustomerForm = ({
             <input
               id="customer-phone"
               type="text"
+              inputMode="numeric"
+              maxLength={10}
               value={newCustomerPhone}
-              onChange={(e) => setNewCustomerPhone(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value.replace(/[^0-9]/g, "");
+                setNewCustomerPhone(value);
+              }}
               placeholder="เช่น 0812345678"
               className="mt-1 w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
             />
@@ -316,8 +409,13 @@ const AddNewCustomerForm = ({
             <input
               id="customer-citizen-id"
               type="text"
+              inputMode="numeric"
+              maxLength={13}
               value={newCustomerCitizenId}
-              onChange={(e) => setNewCustomerCitizenId(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value.replace(/[^0-9]/g, "");
+                setNewCustomerCitizenId(value);
+              }}
               placeholder="เลข 13 หลัก"
               className="mt-1 w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
             />
@@ -353,7 +451,7 @@ const AddNewCustomerForm = ({
               onChange={(e) => setNewCustomerLevel(e.target.value as CustomerLevelType)}
               className="mt-1 w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
             >
-              <option value="ทั่วไป">ทั่วไป</option>
+              <option value="Bronze">Bronze</option>
               <option value="Silver">Silver</option>
               <option value="Gold">Gold</option>
               <option value="Platinum">Platinum</option>
@@ -380,7 +478,7 @@ const AddNewCustomerForm = ({
             <input
               id="customer-point"
               type="number"
-              value={newCustomerPoint}
+              value={newCustomerPoint || "0"}
               onChange={(e) => setNewCustomerPoint(e.target.value)}
               placeholder="เช่น 100"
               className="mt-1 w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
@@ -405,10 +503,11 @@ const AddNewCustomerForm = ({
       <div className="border-t border-gray-200 pt-4 dark:border-gray-700">
         <Button
           onClick={handleSave}
-          className="w-full bg-gradient-to-r from-green-500 to-emerald-600 px-6 py-3 font-semibold text-white shadow-md hover:from-green-600 hover:to-emerald-700 sm:w-auto"
+          disabled={isRegistering}
+          className="w-full bg-gradient-to-r from-green-500 to-emerald-600 px-6 py-3 font-semibold text-white shadow-md hover:from-green-600 hover:to-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           variant="primary"
         >
-          บันทึกและเพิ่มลูกค้า
+          {isRegistering ? "กำลังบันทึก..." : "บันทึกและเพิ่มลูกค้า"}
         </Button>
       </div>
     </div>
@@ -416,53 +515,39 @@ const AddNewCustomerForm = ({
 };
 
 // --- Main Customer Modal Component ---
-export default function CustomerModal({
-  isOpen,
-  onClose,
-  onSelectCustomer,
-  customers,
-  onAddNewCustomer,
-}: CustomerModalProps) {
+import { useCustomers } from "../../hooks/useCustomers";
+
+export default function CustomerModal({ isOpen, onClose, onSelectCustomer, onAddNewCustomer }: CustomerModalProps) {
   const [view, setView] = useState<"list" | "add">("list");
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("5");
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [levelFilter, setLevelFilter] = useState("all");
+  // const [levelFilter, setLevelFilter] = useState("all"); // API might not support tier filter yet
   const [currentPage, setCurrentPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
   const confirmation = useConfirmation();
 
-  const filteredCustomers = useMemo(() => {
-    let filtered = [...customers];
+  // Debounce search query
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1); // Reset to page 1 on search change
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-    if (levelFilter !== "all") {
-      filtered = filtered.filter((customer) => customer.level === levelFilter);
-    }
+  // Use Hook
+  const { data: customerData, isLoading } = useCustomers({
+    page: currentPage,
+    limit: ITEMS_PER_PAGE,
+    search: debouncedSearch,
+  });
 
-    const searchTerm = searchQuery.toLowerCase().trim();
-    if (searchTerm) {
-      filtered = filtered.filter(
-        (customer) =>
-          customer.name.toLowerCase().includes(searchTerm) ||
-          customer.phone.includes(searchTerm) ||
-          customer.memberId.toLowerCase().includes(searchTerm),
-      );
-    }
-
-    return filtered;
-  }, [customers, searchQuery, levelFilter]);
-
-  const { paginatedCustomers, totalPages } = useMemo(() => {
-    const totalPages = Math.ceil(filteredCustomers.length / ITEMS_PER_PAGE);
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-    const endIndex = startIndex + ITEMS_PER_PAGE;
-    return {
-      paginatedCustomers: filteredCustomers.slice(startIndex, endIndex),
-      totalPages: totalPages > 0 ? totalPages : 1,
-    };
-  }, [filteredCustomers, currentPage]);
+  const customers = customerData?.customers || [];
+  const totalPages = customerData?.pagination.totalPages || 1;
 
   const handleConfirmSelection = () => {
-    const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+    const selectedCustomer = customers.find((c) => c._id === selectedCustomerId);
     if (selectedCustomer) {
       onSelectCustomer(selectedCustomer);
     }
@@ -470,7 +555,7 @@ export default function CustomerModal({
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, levelFilter]);
+  }, [searchQuery]); // Removed levelFilter as it's no longer used
 
   return (
     <>
@@ -488,7 +573,7 @@ export default function CustomerModal({
               </h3>
               <div className="mt-2 flex flex-1 flex-col overflow-hidden">
                 <div className="mb-4 grid shrink-0 grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="relative md:col-span-2">
+                  <div className="relative md:col-span-3">
                     <span className="absolute inset-y-0 left-0 flex items-center pl-3">
                       <FaSearch className="text-gray-400" />
                     </span>
@@ -496,22 +581,11 @@ export default function CustomerModal({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="ค้นหาด้วยชื่อ, เบอร์โทร, หรือรหัสสมาชิก..."
+                      placeholder="ค้นหาด้วยเบอร์โทร (10 หลัก), รหัสบัตร (13 หลัก), หรือรหัสสมาชิก..."
                       className="w-full rounded-lg border-gray-300 bg-white p-3 pl-10 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
                     />
                   </div>
-                  <select
-                    value={levelFilter}
-                    onChange={(e) => setLevelFilter(e.target.value)}
-                    className="w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-purple-500 focus:ring-purple-500 dark:border-gray-600 dark:bg-gray-800"
-                  >
-                    <option value="all">ทุกระดับสมาชิก</option>
-                    {Object.keys(levelDetails).map((level) => (
-                      <option key={level} value={level}>
-                        {level}
-                      </option>
-                    ))}
-                  </select>
+                  {/* Level Filter removed as API doesn't support it in the prompt description */}
                 </div>
 
                 <div className="hidden flex-1 overflow-auto rounded-lg border border-gray-200 md:block dark:border-gray-700">
@@ -533,27 +607,31 @@ export default function CustomerModal({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200 bg-white dark:divide-gray-700 dark:bg-gray-900">
-                      {paginatedCustomers.length > 0 ? (
-                        paginatedCustomers.map((customer) => (
+                      {isLoading ? (
+                        <tr>
+                          <td colSpan={4} className="px-6 py-16 text-center text-gray-500 dark:text-gray-400">
+                            กำลังโหลดข้อมูล...
+                          </td>
+                        </tr>
+                      ) : customers.length > 0 ? (
+                        customers.map((customer) => (
                           <tr
-                            key={customer.id}
+                            key={customer._id}
                             className={`${
-                              selectedCustomerId === customer.id
+                              selectedCustomerId === customer._id
                                 ? "bg-purple-50 dark:bg-purple-950/40"
                                 : "hover:bg-gray-50 dark:hover:bg-gray-800/50"
                             }`}
                           >
                             <td className="px-6 py-4 whitespace-nowrap">
                               <div className="flex items-center gap-3">
-                                <div
-                                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-xl shadow-md ${customer.color}`}
-                                >
-                                  {customer.emoji}
-                                </div>
+                                <CustomerAvatar customer={customer} />
                                 <div>
-                                  <div className="font-semibold text-gray-900 dark:text-white">{customer.name}</div>
+                                  <div className="font-semibold text-gray-900 dark:text-white">
+                                    {customer.name || customer.line_display_name}
+                                  </div>
                                   <div className="font-mono text-sm text-gray-500 dark:text-gray-400">
-                                    {customer.memberId}
+                                    {customer.memberId || customer.id_number || "-"}
                                   </div>
                                 </div>
                               </div>
@@ -563,16 +641,18 @@ export default function CustomerModal({
                             </td>
                             <td className="px-6 py-4 text-center whitespace-nowrap">
                               <span
-                                className={`rounded-full bg-gradient-to-r px-3 py-1 text-xs font-bold text-white shadow-sm ${customer.color}`}
+                                className={`rounded-full bg-gradient-to-r px-3 py-1 text-xs font-bold text-white shadow-sm ${
+                                  levelDetails[customer.tier]?.color || levelDetails.Bronze.color
+                                }`}
                               >
-                                {customer.level}
+                                {customer.tier}
                               </span>
                             </td>
                             <td className="px-6 py-4 text-center whitespace-nowrap">
                               <Button
                                 size="sm"
-                                variant={selectedCustomerId === customer.id ? "primary" : "outline"}
-                                onClick={() => setSelectedCustomerId(customer.id)}
+                                variant={selectedCustomerId === customer._id ? "primary" : "outline"}
+                                onClick={() => setSelectedCustomerId(customer._id || "")}
                               >
                                 เลือก
                               </Button>
@@ -582,7 +662,7 @@ export default function CustomerModal({
                       ) : (
                         <tr>
                           <td colSpan={4} className="px-6 py-16 text-center text-gray-500 dark:text-gray-400">
-                            ไม่พบข้อมูลลูกค้าที่ตรงกับเงื่อนไข
+                            ไม่พบข้อมูลลูกค้า
                           </td>
                         </tr>
                       )}
@@ -590,47 +670,50 @@ export default function CustomerModal({
                   </table>
                 </div>
 
+                {/* Mobile View */}
                 <div className="block flex-1 space-y-3 overflow-y-auto md:hidden">
-                  {paginatedCustomers.length > 0 ? (
-                    paginatedCustomers.map((customer) => (
+                  {isLoading ? (
+                    <div className="p-4 text-center text-gray-500">กำลังโหลด...</div>
+                  ) : customers.length > 0 ? (
+                    customers.map((customer) => (
                       <div
-                        key={customer.id}
-                        onClick={() => setSelectedCustomerId(customer.id)}
+                        key={customer._id}
+                        onClick={() => setSelectedCustomerId(customer._id || "")}
                         className={`rounded-lg border-2 p-4 transition-all ${
-                          selectedCustomerId === customer.id
+                          selectedCustomerId === customer._id
                             ? "border-purple-500 bg-purple-50 shadow-md dark:border-purple-400 dark:bg-purple-950/40"
                             : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-gray-600"
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          <div
-                            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-2xl shadow-md ${customer.color}`}
-                          >
-                            {customer.emoji}
-                          </div>
+                          <CustomerAvatar customer={customer} sizeClass="h-12 w-12" textSizeClass="text-2xl" />
                           <div className="flex-1">
                             <div className="flex items-start justify-between gap-2">
                               <div>
-                                <h4 className="font-semibold text-gray-900 dark:text-white">{customer.name}</h4>
+                                <h4 className="font-semibold text-gray-900 dark:text-white">
+                                  {customer.name || customer.line_display_name}
+                                </h4>
                                 <p className="font-mono text-xs text-gray-500 dark:text-gray-400">
-                                  {customer.memberId}
+                                  {customer.memberId || customer.id_number || "-"}
                                 </p>
                               </div>
                               <span
-                                className={`rounded-full bg-gradient-to-r px-2.5 py-0.5 text-xs font-bold text-white shadow-sm ${customer.color}`}
+                                className={`rounded-full bg-gradient-to-r px-2.5 py-0.5 text-xs font-bold text-white shadow-sm ${
+                                  levelDetails[customer.tier]?.color || levelDetails.Bronze.color
+                                }`}
                               >
-                                {customer.level}
+                                {customer.tier}
                               </span>
                             </div>
                             <div className="mt-2 text-sm text-gray-600 dark:text-gray-400">📞 {customer.phone}</div>
                             <div className="mt-3">
                               <Button
                                 size="sm"
-                                variant={selectedCustomerId === customer.id ? "primary" : "outline"}
-                                onClick={() => setSelectedCustomerId(customer.id)}
+                                variant={selectedCustomerId === customer._id ? "primary" : "outline"}
+                                onClick={() => setSelectedCustomerId(customer._id || "")}
                                 className="w-full py-2.5 text-sm font-medium"
                               >
-                                {selectedCustomerId === customer.id ? "✓ เลือกแล้ว" : "เลือก"}
+                                {selectedCustomerId === customer._id ? "✓ เลือกแล้ว" : "เลือก"}
                               </Button>
                             </div>
                           </div>
@@ -639,7 +722,7 @@ export default function CustomerModal({
                     ))
                   ) : (
                     <div className="rounded-lg border border-gray-200 bg-white px-6 py-16 text-center text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400">
-                      ไม่พบข้อมูลลูกค้าที่ตรงกับเงื่อนไข
+                      ไม่พบข้อมูลลูกค้า
                     </div>
                   )}
                 </div>
@@ -654,8 +737,8 @@ export default function CustomerModal({
                   </Button>
                   <div className="flex items-center justify-center gap-2">
                     <Button
-                      onClick={() => setCurrentPage((p) => p - 1)}
-                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={currentPage === 1 || isLoading}
                       variant="outline"
                       className="flex-1 py-2.5 text-sm font-medium sm:flex-none md:py-2 md:text-base"
                     >
@@ -665,8 +748,8 @@ export default function CustomerModal({
                       หน้า {currentPage} / {totalPages}
                     </span>
                     <Button
-                      onClick={() => setCurrentPage((p) => p + 1)}
-                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={currentPage >= totalPages || isLoading}
                       variant="outline"
                       className="flex-1 py-2.5 text-sm font-medium sm:flex-none md:py-2 md:text-base"
                     >

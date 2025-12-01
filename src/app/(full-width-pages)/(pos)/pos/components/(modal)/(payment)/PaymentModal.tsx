@@ -2,9 +2,9 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { Modal } from "@/components/ui/modal";
 import Button from "@/components/ui/button/Button";
-import { FaMoneyBillWave, FaQrcode, FaCreditCard, FaTruck, FaMix, FaUniversity, FaPencilAlt } from "react-icons/fa";
+import { FaMoneyBillWave, FaQrcode, FaCreditCard, FaTruck, FaMix, FaUniversity } from "react-icons/fa";
 import ConfirmationModal from "../ConfirmationModal";
-import { AnimatePresence, motion } from "framer-motion";
+
 import MixedPaymentComponent from "./(mix)/MixPaymentComponent";
 import CardPaymentComponent from "./CardPaymentComponent";
 import OnlinePaymentComponent from "./OnlinePaymentComponent";
@@ -15,98 +15,78 @@ import MixedPaymentExecution from "./(mix)/MixedPaymentExecution";
 import SuccessScreen from "./SuccessScreen";
 import { useConfirmation } from "../../../hooks/useConfirmation";
 import { VatCalculationMode } from "../../../types/Receipt";
-import { PosMode } from "../../../page";
+import { Payment, PaymentMethod, PaymentSession, PAYMENT_METHOD_LABELS } from "./types";
+import QuickCustomerModal from "../QuickCustomerModal";
+import { Customer } from "../../../types/Pos";
+import { FaUserEdit } from "react-icons/fa";
 
-
-// --- Types & Interfaces ---
-export type PaymentMethod = "cash" | "transfer" | "online" | "card" | "credit" | "app" | "mixed" | "promptpay";
-
-export interface Payment {
-  method: string;
-  amount: number;
-  details?: Record<string, unknown>;
-  note?: string;
-}
-
-const VAT_RATE = 0.07; // 7%
+const VAT_RATE = 0.07;
 
 interface PaymentModalProps {
   isOpen: boolean;
-  mode: PosMode;
   onClose: () => void;
-  
-  // Action Handlers (Async)
-  onCancelTransaction: () => Promise<void>; 
-  onSavePaymentMethods: (payments: Payment[]) => Promise<void>;
-  onConfirmPayment: (payment: Payment, amount: number) => Promise<void>; // New prop
-  isSaving?: boolean; 
 
+  // Action Handlers
+  onCancelTransaction: () => Promise<void>;
+  onSavePaymentMethods: (payments: Payment[]) => Promise<unknown>;
+  onConfirmPayment: (payment: Payment, amount: number, tendered?: number) => Promise<unknown>;
+  isSaving?: boolean;
+
+  // Data Props
   totalToPay: number;
-  
-  // Legacy/Success Handlers
+  paymentSession?: PaymentSession | null;
+
+  // Handlers
   onPaymentSuccess: (payments: Payment[], change: number) => void;
   onFinishTransaction: () => void;
   onPrintShortReceipt: () => void;
   onPrintFullReceipt: () => void;
   onSendEReceipt: () => void;
-  
-  // Tax/Vat State
+
+  // Tax State Setters (Syncing)
   vatMode: VatCalculationMode;
   setVatMode: (mode: VatCalculationMode) => void;
   withholdingTaxPercent: number;
   setWithholdingTaxPercent: (percent: number) => void;
   withholdingTaxVatMode: "pre-vat" | "post-vat";
   setWithholdingTaxVatMode: (mode: "pre-vat" | "post-vat") => void;
-  
+
   // UI State
   paymentMethod: PaymentMethod;
   setPaymentMethod: (method: PaymentMethod) => void;
-  isTaxInvoice: boolean;
-  setIsTaxInvoice: (value: boolean) => void;
-  
   initialPayments?: Payment[];
-}
 
-export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  cash: "เงินสด",
-  transfer: "โอนชำระผ่านธนาคาร",
-  online: "ชำระเงินออนไลน์",
-  card: "ชำระด้วยบัตร",
-  credit: "ลงบิลเชื่อ",
-  app: "ชำระผ่านแอปพลิเคชัน",
-  mixed: "ชำระเงินแบบผสม",
-  promptpay: "พร้อมเพย์",
-};
+  // Customer Props
+  currentCustomer: Customer | null;
+  onUpdateCustomer: (customer: Customer) => void;
+  onSelectMember: () => void;
+  isProcessingPayment?: boolean;
+}
 
 // --- Helper Components ---
+const NoteInputSection: React.FC<{ value: string; onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void }> = ({
+  value,
+  onChange,
+}) => (
+  <div className="mb-3 md:mb-5">
+    <label
+      htmlFor="payment-note"
+      className="mb-2 flex items-center gap-2 text-base font-semibold text-gray-700 dark:text-gray-300"
+    >
+      หมายเหตุ
+    </label>
+    <textarea
+      id="payment-note"
+      value={value}
+      onChange={onChange}
+      rows={2}
+      placeholder="ระบุรายละเอียดเพิ่มเติม"
+      className="w-full rounded-lg border-gray-300 bg-white p-3 text-base shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+    />
+  </div>
+);
 
-interface NoteInputSectionProps {
-  value: string;
-  onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
-}
-
-const NoteInputSection: React.FC<NoteInputSectionProps> = ({ value, onChange }) => {
-  return (
-    <div className="mb-3 md:mb-5">
-      <label
-        htmlFor="payment-note"
-        className="mb-2 flex items-center gap-2 text-base font-semibold text-gray-700 dark:text-gray-300"
-      >
-        <FaPencilAlt className="text-base" />
-        หมายเหตุ (Note / Remark)
-      </label>
-      <textarea
-        id="payment-note"
-        value={value}
-        onChange={onChange}
-        rows={2}
-        placeholder="ระบุรายละเอียดเพิ่มเติม"
-        className="w-full rounded-lg border-gray-300 bg-white px-3 py-2 text-base shadow-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-      />
-    </div>
-  );
-};
-
+// Retail Tabs (Full Options)
 const retailTabs = [
   { id: "cash", label: "เงินสด", icon: FaMoneyBillWave },
   { id: "transfer", label: "ธนาคาร", icon: FaUniversity },
@@ -117,176 +97,180 @@ const retailTabs = [
   { id: "mixed", label: "ผสม", icon: FaMix },
 ];
 
-const companyTabs = [
-  { id: "cash", label: "เงินสด", icon: FaMoneyBillWave },
-  { id: "transfer", label: "ธนาคาร", icon: FaUniversity },
-  { id: "promptpay", label: "พร้อมเพย์", icon: FaQrcode },
-  { id: "mixed", label: "ผสม", icon: FaMix },
-  { id: "app", label: "แอป", icon: FaTruck },
-];
-
-const vatModes: { mode: VatCalculationMode; label: string; short: string }[] = [
-  { mode: "included", label: "ราคารวม VAT", short: "รวม" },
-  { mode: "excluded", label: "ราคาบวก VAT", short: "บวก" },
-];
-
-// --- Main Component ---
-
 export default function PaymentModal({
   isOpen,
-  mode,
   onClose,
-  
   onCancelTransaction,
   onSavePaymentMethods,
-  onConfirmPayment, // Destructure new prop
+  onConfirmPayment,
   isSaving = false,
-
   totalToPay,
+  paymentSession,
   onPaymentSuccess,
   onFinishTransaction,
   onPrintShortReceipt,
   onPrintFullReceipt,
   onSendEReceipt,
-  
   vatMode,
   setVatMode,
   withholdingTaxPercent,
   setWithholdingTaxPercent,
   withholdingTaxVatMode,
   setWithholdingTaxVatMode,
-  
   paymentMethod,
   setPaymentMethod,
-  isTaxInvoice,
-  setIsTaxInvoice,
-  
   initialPayments = [],
+  currentCustomer,
+  onUpdateCustomer,
+  onSelectMember,
+  isProcessingPayment = false,
 }: PaymentModalProps) {
-  const tabsToDisplay = mode === "retail" ? retailTabs : companyTabs;
   const [paymentStep, setPaymentStep] = useState<"selecting" | "awaiting" | "success">("selecting");
   const [note, setNote] = useState("");
-  
-  // Local loading state for cancellation confirmation
   const [isCanceling, setIsCanceling] = useState(false);
-
+  const [isQuickCustomerModalOpen, setIsQuickCustomerModalOpen] = useState(false);
   const cashPaymentRef = useRef<CashPaymentHandle>(null);
   const [mixedPayments, setMixedPayments] = useState<Payment[]>([]);
-  
-  // Final chosen methods to be passed to "Awaiting" or "Success"
   const [selectedPaymentMethods, setSelectedPaymentMethods] = useState<Payment[]>([]);
-
+  const [pendingAutoConfirm, setPendingAutoConfirm] = useState<{ tendered: number } | null>(null);
   const confirmation = useConfirmation();
 
-  // --- Logic & Calculations ---
-  
-  const { subTotalBeforeVat, vatAmount, grandTotal } = useMemo(() => {
-    switch (vatMode) {
-      case "included":
-        const includedSubTotal = totalToPay / (1 + VAT_RATE);
-        const includedVatAmount = totalToPay - includedSubTotal;
-        return {
-          subTotalBeforeVat: includedSubTotal,
-          vatAmount: includedVatAmount,
-          grandTotal: totalToPay,
-        };
-      case "excluded":
-        const excludedVatAmount = totalToPay * VAT_RATE;
-        return {
-          subTotalBeforeVat: totalToPay,
-          vatAmount: excludedVatAmount,
-          grandTotal: totalToPay + excludedVatAmount,
-        };
-      case "off":
-      default:
-        return {
-          subTotalBeforeVat: totalToPay,
-          vatAmount: 0,
-          grandTotal: totalToPay,
-        };
+  // Sync Tax Settings
+  useEffect(() => {
+    if (isOpen && paymentSession?.taxSettings) {
+      const { vatMode, withholdingTaxPercent, withholdingTaxVatMode } = paymentSession.taxSettings;
+      setVatMode(vatMode);
+      setWithholdingTaxPercent(withholdingTaxPercent);
+      setWithholdingTaxVatMode(withholdingTaxVatMode as "pre-vat" | "post-vat");
     }
-  }, [totalToPay, vatMode]);
+  }, [isOpen, paymentSession, setVatMode, setWithholdingTaxPercent, setWithholdingTaxVatMode]);
 
-  const { withholdingTaxAmount } = useMemo(() => {
-    if (withholdingTaxPercent <= 0) return { withholdingTaxAmount: 0 };
-    const amount = subTotalBeforeVat * (withholdingTaxPercent / 100);
-    return { withholdingTaxAmount: amount };
-  }, [withholdingTaxPercent, subTotalBeforeVat]);
+  // Calculations
+  const { subTotalBeforeVat, vatAmount, withholdingTaxAmount, finalPaymentAmount } = useMemo(() => {
+    // Always use the synced settings (vatMode, etc.) for calculation
+    // Use session subtotal (sum of item prices) as the base to avoid double-stripping tax if priceBeforeVat is already net
+    const baseAmount = paymentSession?.summary?.subtotal ?? totalToPay;
 
-  const finalPaymentAmount =
-    withholdingTaxVatMode === "pre-vat"
-      ? grandTotal - withholdingTaxAmount
-      : grandTotal + withholdingTaxAmount;
+    let calculatedSubTotal = baseAmount;
+    let calculatedVat = 0;
+    let calculatedGrandTotal = baseAmount;
+
+    if (vatMode === "included") {
+      calculatedSubTotal = baseAmount / (1 + VAT_RATE);
+      calculatedVat = baseAmount - calculatedSubTotal;
+      calculatedGrandTotal = baseAmount;
+    } else if (vatMode === "excluded") {
+      calculatedSubTotal = baseAmount;
+      calculatedVat = baseAmount * VAT_RATE;
+      calculatedGrandTotal = baseAmount + calculatedVat;
+    }
+
+    let calculatedWht = 0;
+    if (withholdingTaxPercent > 0) {
+      calculatedWht = calculatedSubTotal * (withholdingTaxPercent / 100);
+    }
+
+    const calculatedFinal =
+      withholdingTaxVatMode === "pre-vat" ? calculatedGrandTotal - calculatedWht : calculatedGrandTotal + calculatedWht;
+
+    return {
+      subTotalBeforeVat: calculatedSubTotal,
+      vatAmount: calculatedVat,
+      withholdingTaxAmount: calculatedWht,
+      finalPaymentAmount: calculatedFinal,
+    };
+  }, [paymentSession, totalToPay, vatMode, withholdingTaxPercent, withholdingTaxVatMode]);
 
   const totalPaidInMix = useMemo(() => mixedPayments.reduce((sum, p) => sum + p.amount, 0), [mixedPayments]);
   const remainingInMix = Math.max(0, finalPaymentAmount - totalPaidInMix);
   const isMixComplete = remainingInMix < 0.01;
 
-  // --- Initialization ---
+  // Initialization
   useEffect(() => {
     if (isOpen) {
-      // Only reset step when modal opens
       setPaymentStep("selecting");
       setNote("");
       setSelectedPaymentMethods([]);
       cashPaymentRef.current?.reset();
-      
-      // Initial load of payments
+
       if (initialPayments.length > 0) {
         setPaymentMethod("mixed");
         setMixedPayments(initialPayments);
       } else {
-        const currentTabs = mode === "retail" ? retailTabs : companyTabs;
-        setPaymentMethod(currentTabs[0].id as PaymentMethod);
+        setPaymentMethod(retailTabs[0].id as PaymentMethod);
         setMixedPayments([]);
       }
     }
-  }, [isOpen, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sync initialPayments when they change (e.g. after save/restore)
   useEffect(() => {
     if (isOpen && initialPayments.length > 0) {
-        setMixedPayments(initialPayments);
-        // Also update selectedPaymentMethods if we are in mixed mode or restoring
-        if (paymentMethod === 'mixed' || paymentStep === 'awaiting') {
-            setSelectedPaymentMethods(initialPayments);
-            if (paymentStep === 'selecting') {
-                 setPaymentStep('awaiting');
-            }
-        }
+      setMixedPayments(initialPayments);
+      if (paymentMethod === "mixed" || paymentStep === "awaiting") {
+        setSelectedPaymentMethods(initialPayments);
+        if (paymentStep === "selecting") setPaymentStep("awaiting");
+      }
     }
   }, [isOpen, initialPayments, paymentMethod, paymentStep]);
 
-  // --- Handlers ---
+  // Auto-Confirm Effect for Single Payments
+  useEffect(() => {
+    if (pendingAutoConfirm && paymentSession?.transactions) {
+      const pendingTransaction = paymentSession.transactions.find((t) => t.status === "PENDING");
+
+      if (pendingTransaction) {
+        // Clear state IMMEDIATELY to prevent loop when paymentSession updates
+        const { tendered } = pendingAutoConfirm;
+        setPendingAutoConfirm(null);
+
+        const performAutoConfirm = async () => {
+          try {
+            const paymentToConfirm: Payment = {
+              method: pendingTransaction.method.toLowerCase() as PaymentMethod,
+              amount: pendingTransaction.amount,
+              details: { transactionId: pendingTransaction._id, status: "PENDING" },
+            };
+
+            const amountToPay = pendingTransaction.amount;
+
+            await onConfirmPayment(paymentToConfirm, amountToPay, tendered);
+
+            const change = tendered - amountToPay;
+            onPaymentSuccess([paymentToConfirm], change);
+          } catch (e) {
+            console.error("Auto confirm failed", e);
+            setPaymentStep("awaiting"); // Fallback to manual confirmation
+          }
+        };
+        performAutoConfirm();
+      }
+    }
+  }, [pendingAutoConfirm, paymentSession, onConfirmPayment, onPaymentSuccess]);
 
   const handleCancelClick = () => {
     confirmation.showConfirmation({
-        title: "ยกเลิกรายการ?",
-        message: "การกระทำนี้จะลบรายการชำระเงินที่บันทึกไว้ในระบบทั้งหมด คุณแน่ใจหรือไม่?",
-        type: "warning",
-        confirmText: "ใช่, ยกเลิกรายการ",
-        cancelText: "ปิดหน้าต่าง",
-        showCancel: true,
-        onConfirm: async () => {
-            try {
-                setIsCanceling(true);
-                await onCancelTransaction();
-                
-                // Reset State
-                setPaymentStep("selecting");
-                setMixedPayments([]);
-                setSelectedPaymentMethods([]);
-                setNote("");
-                cashPaymentRef.current?.reset();
-                
-                onClose();
-            } catch (error) {
-                console.error("Cancel failed", error);
-                // Error handling usually in parent
-            } finally {
-                setIsCanceling(false);
-            }
+      title: "ยกเลิกรายการ?",
+      message: "การกระทำนี้จะลบรายการชำระเงินที่บันทึกไว้ในระบบทั้งหมด คุณแน่ใจหรือไม่?",
+      type: "warning",
+      confirmText: "ใช่, ยกเลิกรายการ",
+      cancelText: "ปิดหน้าต่าง",
+      showCancel: true,
+      onConfirm: async () => {
+        try {
+          setIsCanceling(true);
+          await onCancelTransaction();
+          setPaymentStep("selecting");
+          setMixedPayments([]);
+          setSelectedPaymentMethods([]);
+          setNote("");
+          cashPaymentRef.current?.reset();
+          onClose();
+        } catch (error) {
+          console.error("Cancel failed", error);
+        } finally {
+          setIsCanceling(false);
         }
+      },
     });
   };
 
@@ -304,21 +288,27 @@ export default function PaymentModal({
       case "cash":
         const cashReceived = cashPaymentRef.current?.getCashReceived() ?? 0;
         if (cashReceived < amountToPay) {
-          confirmation.showConfirmation({ 
-            title: "จำนวนเงินไม่พอ", 
-            message: "กรุณาใส่จำนวนเงินให้ครบตามยอดที่ต้องชำระ", 
-            type: "warning", confirmText: "ตกลง", showCancel: false 
+          confirmation.showConfirmation({
+            title: "จำนวนเงินไม่พอ",
+            message: "กรุณาใส่จำนวนเงินให้ครบตามยอดที่ต้องชำระ",
+            type: "warning",
+            confirmText: "ตกลง",
+            showCancel: false,
           });
           return;
         }
+        // For cash, we pass the tendered amount in the payment object for reference if needed,
+        // but mainly it's used in the confirmation step.
         finalPayments.push(createPaymentObject(PAYMENT_METHOD_LABELS.cash, amountToPay));
         break;
       case "mixed":
         if (!isMixComplete) {
           confirmation.showConfirmation({
-             title: "ยอดชำระไม่ครบ", 
-             message: `ขาดอีก ${remainingInMix.toFixed(2)} บาท กรุณาเพิ่มวิธีการชำระเงิน`, 
-             type: "warning", confirmText: "ตกลง", showCancel: false 
+            title: "ยอดชำระไม่ครบ",
+            message: `ขาดอีก ${remainingInMix.toFixed(2)} บาท กรุณาเพิ่มวิธีการชำระเงิน`,
+            type: "warning",
+            confirmText: "ตกลง",
+            showCancel: false,
           });
           return;
         }
@@ -328,22 +318,13 @@ export default function PaymentModal({
         }));
         break;
       case "card":
-        // Card flow logic usually triggers distinct UI, skipped here
-        return; 
+        return;
       default:
         finalPayments.push(createPaymentObject(PAYMENT_METHOD_LABELS[paymentMethod], amountToPay));
     }
 
-    // Summary for Confirmation
-    const paymentSummary = finalPayments.map(p => `• ${p.method}: ฿${p.amount.toFixed(2)}`).join("\n");
-    const summaryMessage = `
-ยอดชำระสุทธิ: ฿${finalPaymentAmount.toFixed(2)}
-
-วิธีการชำระเงิน:
-${paymentSummary}
-
-ต้องการบันทึกการชำระเงินหรือไม่?
-    `.trim();
+    const paymentSummary = finalPayments.map((p) => `• ${p.method}: ฿${p.amount.toFixed(2)}`).join("\n");
+    const summaryMessage = `ยอดชำระสุทธิ: ฿${finalPaymentAmount.toFixed(2)}\n\nวิธีการชำระเงิน:\n${paymentSummary}\n\nต้องการบันทึกการชำระเงินหรือไม่?`;
 
     confirmation.showConfirmation({
       title: "บันทึกรายการชำระเงิน",
@@ -354,34 +335,32 @@ ${paymentSummary}
       showCancel: true,
       onConfirm: async () => {
         setSelectedPaymentMethods(finalPayments);
-        
         try {
-            // 1. Call API
-            await onSavePaymentMethods(finalPayments);
-            
-            // 2. If Successful, Move to "Awaiting Confirmation" Step
-            // This screen will list the saved payments and allow checking status individually
+          // 1. Save Payment
+          await onSavePaymentMethods(finalPayments);
+
+          // If NOT mixed, initiate auto-confirm sequence
+          if (paymentMethod !== "mixed") {
+            const tendered =
+              paymentMethod === "cash" ? (cashPaymentRef.current?.getCashReceived() ?? amountToPay) : amountToPay;
+
+            // Set state to trigger useEffect once session updates
+            setPendingAutoConfirm({ tendered });
+          } else {
             setPaymentStep("awaiting");
-        } catch {
-            // Parent page handles toast/error logic
+          }
+        } catch (err) {
+          console.error(err);
         }
       },
     });
   };
 
-  // Button State Logic
   const isButtonDisabled = useMemo(() => {
-    if (paymentMethod === "card") return true; 
-    if (paymentMethod === "mixed") return !isMixComplete; 
+    if (paymentMethod === "card") return true;
+    if (paymentMethod === "mixed") return !isMixComplete;
     return false;
   }, [paymentMethod, isMixComplete]);
-
-  // Logic to disable tax editing if payments exist
-  const isTaxEditable = useMemo(() => {
-      // Disable if there are mixed payments (saved or unsaved)
-      // This prevents changing the total after payments have been added
-      return mixedPayments.length === 0;
-  }, [mixedPayments]);
 
   return (
     <>
@@ -391,105 +370,78 @@ ${paymentSummary}
         showCloseButton={false}
         className="no-scrollbar w-full rounded-none shadow-2xl md:h-full md:max-h-[820px] md:max-w-7xl 2xl:rounded-2xl"
       >
-        {/* --- SCREEN 3: SUCCESS --- */}
         {paymentStep === "success" ? (
           <SuccessScreen
-            changeAmount={
-                paymentMethod === "cash" ? (cashPaymentRef.current?.getChange() ?? 0) : 0
-            }
+            changeAmount={paymentMethod === "cash" ? (cashPaymentRef.current?.getChange() ?? 0) : 0}
             onFinishTransaction={onFinishTransaction}
             onPrintShortReceipt={onPrintShortReceipt}
             onPrintFullReceipt={onPrintFullReceipt}
             onSendEReceipt={onSendEReceipt}
           />
-        ) 
-        /* --- SCREEN 2: EXECUTION / AWAITING PAYMENT --- */
-        : paymentStep === "awaiting" ? (
+        ) : paymentStep === "awaiting" ? (
           <MixedPaymentExecution
             payments={selectedPaymentMethods}
             totalAmount={finalPaymentAmount}
             onCancelTransaction={async () => {
-                // MixedPaymentExecution already shows confirmation, so just do the cancellation
-                try {
-                    setIsCanceling(true);
-                    await onCancelTransaction();
-                    
-                    // Reset State
-                    setPaymentStep("selecting");
-                    setMixedPayments([]);
-                    setSelectedPaymentMethods([]);
-                    setNote("");
-                    cashPaymentRef.current?.reset();
-                    
-                    onClose();
-                } catch (error) {
-                    console.error("Cancel failed", error);
-                } finally {
-                    setIsCanceling(false);
-                }
+              try {
+                setIsCanceling(true);
+                await onCancelTransaction();
+                setPaymentStep("selecting");
+                setMixedPayments([]);
+                setSelectedPaymentMethods([]);
+                setNote("");
+                cashPaymentRef.current?.reset();
+                onClose();
+              } catch (error) {
+                console.error("Cancel failed", error);
+              } finally {
+                setIsCanceling(false);
+              }
             }}
-            onConfirmPayment={async (index: number, amount: number) => {
-                const payment = selectedPaymentMethods[index];
-                if (!payment) return;
-
-                try {
-                    // Call the prop to confirm via API
-                    await onConfirmPayment(payment, amount);
-
-                    // Update local state to mark as success
-                    const updated = [...selectedPaymentMethods];
-                    updated[index] = {
-                        ...updated[index],
-                        amount: amount, // Update amount in case it was edited
-                        details: { ...updated[index].details, status: "SUCCESS" }
-                    };
-                    setSelectedPaymentMethods(updated);
-
-                    // Check if all complete
-                    const allComplete = updated.every(p => (p.details as { status?: string })?.status === "SUCCESS");
-                    if (allComplete) {
-                        setTimeout(() => {
-                            onPaymentSuccess(updated, 0); 
-                        }, 500);
-                    }
-                } catch (error) {
-                    console.error("Failed to confirm payment", error);
-                    // Error handling (toast etc) should be in parent or here
-                }
-            }}
-            onUpdatePayment={(index: number, newAmount: number) => {
+            onConfirmPayment={async (index, amount, tendered) => {
+              const payment = selectedPaymentMethods[index];
+              if (!payment) return;
+              try {
+                await onConfirmPayment(payment, amount, tendered);
                 const updated = [...selectedPaymentMethods];
-                updated[index] = { ...updated[index], amount: newAmount };
+                updated[index] = {
+                  ...updated[index],
+                  amount: amount,
+                  details: { ...updated[index].details, status: "SUCCESS" },
+                };
                 setSelectedPaymentMethods(updated);
-            }}
-
-            onRemovePayment={(index: number) => {
-                // For now, just remove from local list.
-                // If API support is needed, we should add onRemovePayment prop.
-                const updated = selectedPaymentMethods.filter((_, i) => i !== index);
-                setSelectedPaymentMethods(updated);
-                if (updated.length === 0) {
-                    setPaymentStep("selecting");
+                const allComplete = updated.every((p) => (p.details as { status?: string })?.status === "SUCCESS");
+                if (allComplete) {
+                  setTimeout(() => {
+                    onPaymentSuccess(updated, 0);
+                    onClose();
+                  }, 500);
                 }
+              } catch (error) {
+                console.error("Failed to confirm payment", error);
+              }
             }}
-
+            onUpdatePayment={(index, newAmount) => {
+              const updated = [...selectedPaymentMethods];
+              updated[index] = { ...updated[index], amount: newAmount };
+              setSelectedPaymentMethods(updated);
+            }}
+            onRemovePayment={(index) => {
+              const updated = selectedPaymentMethods.filter((_, i) => i !== index);
+              setSelectedPaymentMethods(updated);
+              if (updated.length === 0) setPaymentStep("selecting");
+            }}
           />
-        ) 
-        /* --- SCREEN 1: SELECTING METHODS --- */
-        : (
+        ) : (
           <div className="flex h-screen flex-col md:h-[820px] 2xl:rounded-2xl dark:bg-gray-900">
-            
-            {/* Content Body */}
             <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
-              
-              {/* Left Column: Method Selection */}
               <div className="flex w-full flex-col border-b border-gray-200 md:w-3/5 md:border-r md:border-b-0 dark:border-gray-700/50">
                 <div className="border-b border-gray-200 p-3 md:p-5 dark:border-gray-700/50">
                   <h2 className="mb-2 text-lg font-bold text-gray-800 md:mb-3 md:text-xl dark:text-white">
-                    เลือกวิธีการชำระเงิน
+                    เลือกวิธีการชำระเงิน (Retail)
                   </h2>
                   <div className="no-scrollbar grid auto-cols-max grid-flow-col gap-2 overflow-x-auto p-1 md:grid-cols-7">
-                    {tabsToDisplay.map((tab) => (
+                    {retailTabs.map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => setPaymentMethod(tab.id as PaymentMethod)}
@@ -506,143 +458,124 @@ ${paymentSummary}
                   </div>
                 </div>
                 <div className="flex-1 overflow-y-auto bg-gray-100/30 dark:bg-black/20">
-                    {paymentMethod === "mixed" ? (
-                      <MixedPaymentComponent
-                        totalToPay={finalPaymentAmount}
-                        payments={mixedPayments}
-                        onPaymentsChange={setMixedPayments}
-                      />
-                    ) : paymentMethod === "cash" ? (
-                      <CashPaymentComponent ref={cashPaymentRef} totalToPay={finalPaymentAmount} />
-                    ) : paymentMethod === "transfer" ? (
-                      <TransferPaymentComponent totalToPay={finalPaymentAmount} />
-                    ) : paymentMethod === "online" ? (
-                      <OnlinePaymentComponent totalToPay={finalPaymentAmount} />
-                    ) : paymentMethod === "promptpay" ? (
-                      <PromptPayPaymentComponent totalToPay={finalPaymentAmount} />
-                    ) : paymentMethod === "card" ? (
-                      <CardPaymentComponent totalToPay={finalPaymentAmount} onPaymentSuccess={onPaymentSuccess} />
-                    ) : (
-                      <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center">
-                        <h3 className="text-xl font-bold text-gray-700 md:text-2xl dark:text-gray-300">
-                          {PAYMENT_METHOD_LABELS[paymentMethod]}
-                        </h3>
-                      </div>
-                    )}
+                  {paymentMethod === "mixed" ? (
+                    <MixedPaymentComponent
+                      totalToPay={finalPaymentAmount}
+                      payments={mixedPayments}
+                      onPaymentsChange={setMixedPayments}
+                    />
+                  ) : paymentMethod === "cash" ? (
+                    <CashPaymentComponent ref={cashPaymentRef} totalToPay={finalPaymentAmount} />
+                  ) : paymentMethod === "transfer" ? (
+                    <TransferPaymentComponent totalToPay={finalPaymentAmount} />
+                  ) : paymentMethod === "online" ? (
+                    <OnlinePaymentComponent totalToPay={finalPaymentAmount} />
+                  ) : paymentMethod === "promptpay" ? (
+                    <PromptPayPaymentComponent totalToPay={finalPaymentAmount} />
+                  ) : paymentMethod === "card" ? (
+                    <CardPaymentComponent totalToPay={finalPaymentAmount} onPaymentSuccess={onPaymentSuccess} />
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center">
+                      <h3 className="text-xl font-bold text-gray-700 md:text-2xl dark:text-gray-300">
+                        {PAYMENT_METHOD_LABELS[paymentMethod]}
+                      </h3>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Right Column: Summary & Actions */}
               <div className="flex w-full flex-col md:w-2/5 dark:bg-gray-800/50">
                 <div className="no-scrollbar flex-1 overflow-y-auto p-3 md:p-6">
-                  <h3 className="mb-3 text-lg font-bold text-gray-800 md:mb-5 md:text-2xl dark:text-white">
-                    สรุปยอดชำระ
+                  <h3 className="mb-3 text-lg font-bold text-gray-800 md:mb-5 md:text-xl dark:text-white">
+                    ข้อมูลลูกค้า
                   </h3>
-
-                  {/* Tax Option */}
-                  <div className={`mb-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm md:mb-5 dark:border-gray-700 dark:bg-gray-800 ${!isTaxEditable ? "opacity-50 pointer-events-none" : ""}`}>
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="text-base font-semibold text-gray-800 dark:text-gray-200">ออกใบกำกับภาษี</span>
-                      <input
-                        type="checkbox"
-                        checked={isTaxInvoice}
-                        onChange={(e) => setIsTaxInvoice(e.target.checked)}
-                        disabled={!isTaxEditable}
-                        className="h-5 w-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                    </label>
+                  <div className="mb-4 rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <div className="font-semibold text-gray-900 dark:text-white">
+                          {currentCustomer ? currentCustomer.name : "ลูกค้าทั่วไป"}
+                        </div>
+                        {currentCustomer && (
+                          <div className="text-sm text-gray-500 dark:text-gray-400">
+                            {currentCustomer.phone && <div>{currentCustomer.phone}</div>}
+                            {currentCustomer.customerAddress ? (
+                              <div>
+                                {typeof currentCustomer.customerAddress === "string"
+                                  ? currentCustomer.customerAddress
+                                  : [
+                                      currentCustomer.customerAddress.addressDetails,
+                                      currentCustomer.customerAddress.subdistrict &&
+                                        `ต./แขวง ${currentCustomer.customerAddress.subdistrict}`,
+                                      currentCustomer.customerAddress.district &&
+                                        `อ./เขต ${currentCustomer.customerAddress.district}`,
+                                      currentCustomer.customerAddress.province &&
+                                        `จ.${currentCustomer.customerAddress.province}`,
+                                      currentCustomer.customerAddress.postcode,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" ")}
+                              </div>
+                            ) : currentCustomer.address ? (
+                              <div>
+                                {typeof currentCustomer.address === "string"
+                                  ? currentCustomer.address
+                                  : [
+                                      currentCustomer.address.addressDetails,
+                                      currentCustomer.address.subdistrict &&
+                                        `ต./แขวง ${currentCustomer.address.subdistrict}`,
+                                      currentCustomer.address.district && `อ./เขต ${currentCustomer.address.district}`,
+                                      currentCustomer.address.province && `จ.${currentCustomer.address.province}`,
+                                      currentCustomer.address.postcode,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" ")}
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsQuickCustomerModalOpen(true)}
+                        className="h-8 px-2 text-xs"
+                      >
+                        <FaUserEdit className="mr-1" />
+                        {currentCustomer ? "แก้ไข" : "ระบุ"}
+                      </Button>
+                    </div>
                   </div>
 
-                  {/* Expanded Tax Controls */}
-                  <AnimatePresence>
-                    {isTaxInvoice && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0, y: -10 }}
-                        animate={{ opacity: 1, height: "auto", y: 0 }}
-                        exit={{ opacity: 0, height: 0, y: -10 }}
-                        className={`overflow-hidden ${!isTaxEditable ? "opacity-50 pointer-events-none" : ""}`}
-                      >
-                         <div className="mb-3 md:mb-5">
-                          <h4 className="mb-2 text-base font-semibold text-gray-700 dark:text-gray-300">
-                            การคำนวณภาษีมูลค่าเพิ่ม (VAT)
-                          </h4>
-                          <div className="flex gap-1 rounded-lg p-1">
-                             {vatModes.map(({ mode, label }) => (
-                               <Button
-                                  key={mode}
-                                  variant={vatMode === mode ? "primary" : "outline"}
-                                  onClick={() => setVatMode(mode)}
-                                  disabled={!isTaxEditable}
-                                  className="flex-1 text-xs"
-                               >
-                                 {label}
-                               </Button>
-                             ))}
-                          </div>
-                         </div>
-                         
-                         {/* Withholding Tax Sub-section */}
-                         <div className="mb-3 md:mb-5">
-                            <label className="mb-2 flex cursor-pointer items-center justify-between">
-                                <span className="text-base font-semibold text-gray-700 dark:text-gray-300">ภาษีหัก ณ ที่จ่าย</span>
-                                <input 
-                                    type="checkbox" 
-                                    checked={withholdingTaxPercent > 0} 
-                                    onChange={(e) => setWithholdingTaxPercent(e.target.checked ? 3 : 0)} 
-                                    disabled={!isTaxEditable}
-                                    className="h-4 w-4" 
-                                />
-                            </label>
-                            {withholdingTaxPercent > 0 && (
-                                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2 rounded-lg border p-2 dark:border-gray-700">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-sm">เปอร์เซ็นต์ (%)</span>
-                                        <input 
-                                            type="number" 
-                                            value={withholdingTaxPercent} 
-                                            onChange={(e) => setWithholdingTaxPercent(Number(e.target.value))} 
-                                            disabled={!isTaxEditable}
-                                            className="w-16 rounded border p-1 text-right" 
-                                        />
-                                    </div>
-                                    <div className="flex gap-1">
-                                        <Button variant={withholdingTaxVatMode === "pre-vat" ? "primary" : "outline"} onClick={() => setWithholdingTaxVatMode("pre-vat")} disabled={!isTaxEditable} className="flex-1 text-xs">ยอดก่อน VAT</Button>
-                                        <Button variant={withholdingTaxVatMode === "post-vat" ? "primary" : "outline"} onClick={() => setWithholdingTaxVatMode("post-vat")} disabled={!isTaxEditable} className="flex-1 text-xs">ยอดรวม VAT</Button>
-                                    </div>
-                                </motion.div>
-                            )}
-                         </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
+                  <h3 className="mb-3 text-lg font-bold text-gray-800 md:mb-5 md:text-xl dark:text-white">
+                    หมายเหตุเพิ่มเติม
+                  </h3>
                   <NoteInputSection value={note} onChange={(e) => setNote(e.target.value)} />
-
-                  {/* Financial Summary Box */}
-                  <div className="space-y-2 rounded-xl border border-gray-200 bg-gradient-to-br from-white/80 to-gray-50/50 p-3 shadow-sm backdrop-blur-sm md:space-y-3 md:p-5 dark:border-gray-700/50 dark:from-gray-700/30 dark:to-gray-800/30">
-                    <div className="flex justify-between text-xs md:text-sm text-gray-600 dark:text-gray-400">
-                        <span>มูลค่าก่อนภาษี</span>
-                        <span>฿{subTotalBeforeVat.toFixed(2)}</span>
+                  <h3 className="mb-3 text-lg font-bold text-gray-800 md:mb-5 md:text-xl dark:text-white">
+                    สรุปยอดชำระ
+                  </h3>
+                  <div className="space-y-2 rounded-xl border border-gray-200 bg-gradient-to-br from-white/80 to-gray-50/50 p-3 shadow-sm backdrop-blur-sm md:space-y-3 md:p-3 dark:border-gray-700/50 dark:from-gray-700/30 dark:to-gray-800/30">
+                    <div className="flex justify-between text-xs text-gray-600 md:text-sm dark:text-gray-400">
+                      <span>มูลค่าก่อนภาษี</span>
+                      <span>฿{subTotalBeforeVat.toFixed(2)}</span>
                     </div>
-                    <div className="flex justify-between text-xs md:text-sm text-gray-600 dark:text-gray-400">
-                        <span>ภาษี (7%)</span>
-                        <span>฿{vatAmount.toFixed(2)}</span>
+                    <div className="flex justify-between text-xs text-gray-600 md:text-sm dark:text-gray-400">
+                      <span>ภาษี ({paymentSession?.taxSettings?.vatPercent ?? 7}%)</span>
+                      <span>฿{vatAmount.toFixed(2)}</span>
                     </div>
-                    
-                    {withholdingTaxPercent > 0 && (
-                      <div className="flex justify-between text-xs md:text-sm text-red-600 dark:text-red-400">
-                        <span>WHT ({withholdingTaxPercent}%)</span>
+                    {withholdingTaxAmount > 0 && (
+                      <div className="flex justify-between text-xs text-red-600 md:text-sm dark:text-red-400">
+                        <span>
+                          WHT ({paymentSession?.taxSettings?.withholdingTaxPercent ?? withholdingTaxPercent}%)
+                        </span>
                         <span>(-{withholdingTaxAmount.toFixed(2)})</span>
                       </div>
                     )}
-
                     <div className="flex items-center justify-between border-t border-gray-300 pt-2 dark:border-gray-600">
                       <span className="text-sm font-bold text-gray-800 md:text-base dark:text-white">ยอดชำระสุทธิ</span>
                       <span className="text-2xl font-bold text-blue-600 md:text-3xl dark:text-blue-400">
                         ฿{finalPaymentAmount.toFixed(2)}
                       </span>
                     </div>
-
                     {paymentMethod === "mixed" && (
                       <div className="border-t border-gray-200 pt-2 md:pt-3 dark:border-gray-600">
                         <div className="flex justify-between py-1 text-xs md:text-sm">
@@ -655,7 +588,9 @@ ${paymentSummary}
                           <span className="text-sm font-bold text-gray-700 md:text-base dark:text-gray-300">
                             คงเหลือ
                           </span>
-                          <span className={`text-base font-bold md:text-lg ${remainingInMix > 0.001 ? "text-red-500" : "text-green-600 dark:text-green-400"}`}>
+                          <span
+                            className={`text-base font-bold md:text-lg ${remainingInMix > 0.001 ? "text-red-500" : "text-green-600 dark:text-green-400"}`}
+                          >
                             ฿{remainingInMix.toFixed(2)}
                           </span>
                         </div>
@@ -666,7 +601,6 @@ ${paymentSummary}
               </div>
             </div>
 
-            {/* Footer Actions */}
             <div className="flex items-center justify-between border-t border-gray-200 p-2 dark:border-gray-700/50 dark:bg-gray-800/50">
               <Button
                 onClick={handleCancelClick}
@@ -676,29 +610,35 @@ ${paymentSummary}
               >
                 {isCanceling ? "กำลังยกเลิก..." : "ยกเลิก"}
               </Button>
-              
               <Button
                 onClick={handleSaveAndContinue}
-                disabled={isButtonDisabled || isSaving || isCanceling}
-                className={`w-auto px-8 py-3 text-sm font-bold transition-all duration-300 md:py-3.5 md:text-base
-                  ${isButtonDisabled || isSaving || isCanceling
-                    ? "cursor-not-allowed bg-gray-400 opacity-50 dark:bg-gray-600"
-                    : paymentMethod === "mixed"
-                      ? "bg-blue-500 text-white shadow-lg hover:bg-blue-600 hover:shadow-xl"
-                      : "bg-green-500 text-white shadow-lg hover:bg-green-600 hover:shadow-xl"
-                  }`}
+                disabled={isButtonDisabled || isSaving || isCanceling || isProcessingPayment || !!pendingAutoConfirm}
+                className={`w-auto px-8 py-3 text-sm font-bold transition-all duration-300 md:py-3.5 md:text-base ${isButtonDisabled || isSaving || isCanceling || isProcessingPayment || !!pendingAutoConfirm ? "cursor-not-allowed bg-gray-400 opacity-50 dark:bg-gray-600" : paymentMethod === "mixed" ? "bg-blue-500 text-white shadow-lg hover:bg-blue-600 hover:shadow-xl" : "bg-green-500 text-white shadow-lg hover:bg-green-600 hover:shadow-xl"}`}
               >
-                {isSaving 
-                    ? "กำลังบันทึกข้อมูล..." 
-                    : paymentMethod === "mixed" 
-                        ? "บันทึกและยืนยันการชำระเงิน" 
-                        : "ยืนยันการชำระเงิน"
-                }
+                {isProcessingPayment || !!pendingAutoConfirm
+                  ? "กำลังประมวลผล..."
+                  : isSaving
+                    ? "กำลังบันทึกข้อมูล..."
+                    : paymentMethod === "mixed"
+                      ? "บันทึกและยืนยันการชำระเงิน"
+                      : "ยืนยันการชำระเงิน"}
               </Button>
             </div>
           </div>
         )}
       </Modal>
+
+      {/* Quick Customer Modal */}
+      <QuickCustomerModal
+        isOpen={isQuickCustomerModalOpen}
+        onClose={() => setIsQuickCustomerModalOpen(false)}
+        currentCustomer={currentCustomer}
+        onSave={onUpdateCustomer}
+        onSelectMember={() => {
+          setIsQuickCustomerModalOpen(false);
+          onSelectMember();
+        }}
+      />
 
       <ConfirmationModal
         isOpen={confirmation.isOpen}
